@@ -1,6 +1,11 @@
 //! 注册管理页面，分页读取 OpenAI 账号并按版本合并修改
 
-use crate::{gateway, policy::Rule, state};
+use crate::{
+    cache::RuleCache,
+    gateway,
+    policy::Rule,
+    state,
+};
 use gateway_plugin_sdk::{
     ErrorCode, Manifest, PluginFault,
     call::{data::AccountFactsQuery, management::*},
@@ -112,7 +117,7 @@ fn conflict() -> Reply {
     )
 }
 
-pub async fn handle(call: TypedCall<ManagementRequest>) -> Reply {
+pub async fn handle(call: TypedCall<ManagementRequest>, cache: &RuleCache) -> Reply {
     if call.request.path != "policies" || !matches!(call.request.method.as_str(), "GET" | "POST") {
         return reply(404, json!({"message":"未找到管理接口"}));
     }
@@ -134,6 +139,7 @@ pub async fn handle(call: TypedCall<ManagementRequest>) -> Reply {
         return reply(400, json!({"message":"账号规则格式无效"}));
     };
     if version != update.version {
+        cache.invalidate().await;
         return conflict();
     }
     for (id, rule) in update.changes {
@@ -154,7 +160,10 @@ pub async fn handle(call: TypedCall<ManagementRequest>) -> Reply {
             rules.remove(&id);
         }
     }
-    match state::save(&call.host, version, &rules).await {
+    let result = state::save(&call.host, version, &rules).await;
+    // 写入冲突或回执丢失时也以宿主为准，避免继续使用旧规则。
+    cache.invalidate().await;
+    match result {
         Ok(version) => reply(200, json!({"version":version,"rules":rules})),
         Err(e) if e.code == ErrorCode::Conflict => conflict(),
         Err(e) if e.code == ErrorCode::Capacity => {

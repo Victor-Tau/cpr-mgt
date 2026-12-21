@@ -19,6 +19,7 @@ struct Host {
     pipe: DuplexStream,
     id: u64,
     records: Value,
+    tier_reads: usize,
     forwarded: Option<Vec<u8>>,
 }
 
@@ -59,6 +60,7 @@ impl Host {
             pipe,
             id: 1,
             records: json!({}),
+            tier_reads: 0,
             forwarded: None,
         }
     }
@@ -157,6 +159,9 @@ impl Host {
                             }
                         }
                         STATE_GET => {
+                            if params["namespace"] == "tiers" {
+                                self.tier_reads += 1;
+                            }
                             json!({"record":self.records[params["namespace"].as_str().unwrap()]})
                         }
                         STATE_PUT => {
@@ -240,6 +245,30 @@ impl Host {
         .await;
         String::from_utf8(self.forwarded.take().unwrap()).unwrap()
     }
+}
+
+#[tokio::test]
+async fn attempts_share_rules_until_management_changes_them() {
+    let mut host = Host::start().await;
+    for _ in 0..32 {
+        assert_eq!(host.attempt("a", "m", "{}").await, "");
+    }
+    assert_eq!(host.tier_reads, 1);
+    let rules = json!({"a":{"mode":"fast","models":[]}});
+    assert_eq!(host.save(None, rules).await, 200);
+    assert_eq!(host.tier_reads, 2);
+    for _ in 0..32 {
+        assert_eq!(
+            host.attempt("a", "m", "{}").await,
+            r#"{"service_tier":"priority"}"#
+        );
+        assert_eq!(host.attempt("b", "m", "{}").await, "");
+    }
+    assert_eq!(host.tier_reads, 3);
+    assert_eq!(host.save(Some(1), json!({"a":null})).await, 200);
+    assert_eq!(host.attempt("a", "m", "{}").await, "");
+    assert_eq!(host.tier_reads, 5);
+    host.send(Message::Shutdown, vec![]).await;
 }
 
 #[tokio::test]

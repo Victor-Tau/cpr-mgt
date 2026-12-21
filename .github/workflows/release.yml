@@ -30,6 +30,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             test "$GITHUB_REF_NAME" = "v$version"
           fi
+          cargo +1.99.1 test --locked --release
           bash package.sh
           cd dist
           sha256sum --check *.sha256

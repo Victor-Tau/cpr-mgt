@@ -1,5 +1,6 @@
 //! 从同一份清单构建管理页面与账号档位中间件
 
+mod cache;
 mod gateway;
 mod management;
 mod policy;
@@ -16,14 +17,17 @@ pub fn plugin(handshake: &Handshake) -> Result<ComposedPlugin, Box<dyn std::erro
     let manifest = Manifest::from_author_slice(include_bytes!("../plugin.json"))?;
     let registration = management::registration(&manifest);
     let defaults = serde_json::from_value(handshake.configuration.clone())?;
+    let cache = std::sync::Arc::new(cache::RuleCache::default());
+    let middleware_cache = cache.clone();
     let weights = std::sync::Arc::new(weights::App::new(defaults));
     Ok(PluginBuilder::from_manifest(manifest)?
-        .middleware(policy::attempt)?
+        .middleware(move |call| policy::attempt(call, middleware_cache.clone()))?
         .management(registration, move |call| {
+            let cache = cache.clone();
             let weights = weights.clone();
             async move {
                 match call.request.path.as_str() {
-                    "policies" => management::handle(call).await,
+                    "policies" => management::handle(call, &cache).await,
                     _ => weights.handle(call).await,
                 }
             }

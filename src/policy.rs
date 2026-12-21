@@ -1,13 +1,16 @@
 //! 选号后按实际账号及上游模型改写 Responses 顶层服务档位
 
-use crate::state;
+use crate::{cache::RuleCache, state};
 use gateway_plugin_sdk::{
     ErrorCode, PluginFault,
     client::{MiddlewareResponse, RequestCall},
 };
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{MapAccess, Visitor},
+};
 use serde_json::value::RawValue;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::BTreeSet, fmt, sync::Arc};
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -24,27 +27,70 @@ pub struct Rule {
     pub models: BTreeSet<String>,
 }
 
-pub async fn attempt(mut call: RequestCall) -> Result<MiddlewareResponse, PluginFault> {
+pub async fn attempt(
+    mut call: RequestCall,
+    cache: Arc<RuleCache>,
+) -> Result<MiddlewareResponse, PluginFault> {
     let head = &call.request.head;
     if head.provider.as_deref() == Some("openai")
         && head.protocol == "openai"
         && head.operation == "generate"
         && let Some(id) = head.account_id.as_ref()
-        && let Some(rule) = state::load(&call.host).await?.1.get(id)
-        && (rule.models.is_empty() || head.model.as_ref().is_some_and(|m| rule.models.contains(m)))
-        && let Some(body) = rewrite(&call.request.body, rule.mode)?
     {
-        call.request.replace_body(body);
+        let rules = cache
+            .get(async { Ok(state::load(&call.host).await?.1) })
+            .await?;
+        if let Some(rule) = rules.get(id)
+            && (rule.models.is_empty()
+                || head.model.as_ref().is_some_and(|m| rule.models.contains(m)))
+            && rewrite(&mut call.request.body, rule.mode)?
+        {
+            let body = std::mem::take(&mut call.request.body);
+            call.request.replace_body(body);
+        }
     }
     call.next.run(call.request).await
 }
 
-fn rewrite(body: &[u8], mode: Mode) -> Result<Option<Vec<u8>>, PluginFault> {
-    // 借用原始值，只替换档位所在的字节，保留工具参数、数字精度和未知字段
-    let fields: BTreeMap<String, &RawValue> = serde_json::from_slice(body).map_err(|_| {
-        PluginFault::new(ErrorCode::InvalidInput, "Invalid Responses request body.")
-    })?;
-    let raw = fields.get("service_tier").map(|v| v.get());
+#[derive(Deserialize)]
+#[serde(field_identifier)]
+enum Field {
+    #[serde(rename = "service_tier")]
+    Tier,
+    #[serde(other)]
+    Other,
+}
+
+// 只借用目标字段，跳过其他值。重复键沿用原有的最后一个值。
+struct TierVisitor;
+
+impl<'de> Visitor<'de> for TierVisitor {
+    type Value = (bool, Option<&'de RawValue>);
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a Responses request object")
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut empty = true;
+        let mut tier = None;
+        while let Some(key) = map.next_key::<Field>()? {
+            empty = false;
+            let value = map.next_value::<&RawValue>()?;
+            if matches!(key, Field::Tier) {
+                tier = Some(value);
+            }
+        }
+        Ok((empty, tier))
+    }
+}
+
+fn rewrite(body: &mut Vec<u8>, mode: Mode) -> Result<bool, PluginFault> {
+    let mut deserializer = serde_json::Deserializer::from_slice(body);
+    let invalid = |_| PluginFault::new(ErrorCode::InvalidInput, "Invalid Responses request body.");
+    let (empty, value) = deserializer.deserialize_map(TierVisitor).map_err(invalid)?;
+    deserializer.end().map_err(invalid)?;
+    let raw = value.map(RawValue::get);
     let current = raw.and_then(|v| serde_json::from_str::<String>(v).ok());
     let tier = match mode {
         Mode::Fast => "priority",
@@ -58,20 +104,50 @@ fn rewrite(body: &[u8], mode: Mode) -> Result<Option<Vec<u8>>, PluginFault> {
         {
             "default"
         }
-        Mode::Disabled => return Ok(None),
+        Mode::Disabled => return Ok(false),
     };
     if current.as_deref() == Some(tier) {
-        return Ok(None);
+        return Ok(false);
     }
-    let (start, end, replacement) = if let Some(value) = raw {
+    let (range, replacement) = if let Some(value) = raw {
         let start = value.as_ptr() as usize - body.as_ptr() as usize;
-        (start, start + value.len(), format!("\"{tier}\""))
+        (start..start + value.len(), format!("\"{tier}\""))
     } else {
         let end = body.iter().rposition(|&c| c == b'}').expect("JSON object");
-        let comma = if fields.is_empty() { "" } else { "," };
-        (end, end, format!("{comma}\"service_tier\":\"{tier}\""))
+        let comma = if empty { "" } else { "," };
+        (end..end, format!("{comma}\"service_tier\":\"{tier}\""))
     };
-    Ok(Some(
-        [&body[..start], replacement.as_bytes(), &body[end..]].concat(),
-    ))
+    body.reserve_exact(replacement.len().saturating_sub(range.len()));
+    body.splice(range, replacement.bytes());
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replaces_only_last_top_level_tier_and_preserves_formatting() {
+        let input = r#" { "service_tier":"fast", "nested":{"service_tier":"fast"}, "service_\u0074ier":" FAST " } "#;
+        let mut body = input.as_bytes().to_vec();
+        body.reserve(32);
+        let ptr = body.as_ptr();
+        assert!(rewrite(&mut body, Mode::Disabled).unwrap());
+        assert_eq!(body.as_ptr(), ptr);
+        assert_eq!(body, input.replace(" FAST ", "default").as_bytes());
+        assert!(!rewrite(&mut body, Mode::Disabled).unwrap());
+    }
+
+    #[test]
+    fn validates_the_whole_object_before_editing() {
+        let mut body = b"{}  ".to_vec();
+        assert!(rewrite(&mut body, Mode::Fast).unwrap());
+        assert_eq!(body, br#"{"service_tier":"priority"}  "#);
+        assert!(!rewrite(&mut body, Mode::Fast).unwrap());
+        for bad in ["[]", "{} {}", r#"{"service_tier":"fast","x":}"#] {
+            let mut body = bad.as_bytes().to_vec();
+            assert!(rewrite(&mut body, Mode::Fast).is_err());
+            assert_eq!(body, bad.as_bytes());
+        }
+    }
 }
