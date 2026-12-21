@@ -1,0 +1,18 @@
+[package]
+name = "cpr-mgt"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+publish = false
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+gateway-plugin-sdk = { git = "https://github.com/zyycn/codex-proxy-rs.git", rev = "bba94881d03dd4c0559a30f7bcbe3b5e1573175e", features = ["io"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["io-std", "macros", "rt"] }
+
+[profile.release]
+strip = true
