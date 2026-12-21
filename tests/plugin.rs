@@ -27,7 +27,8 @@ impl Host {
             let session = PluginSession::accept(reader, writer, SessionConfig::default())
                 .await
                 .unwrap();
-            session.run(cpr_mgt::plugin().unwrap()).await.unwrap();
+            let app = cpr_mgt::plugin(session.handshake()).unwrap();
+            session.run(app).await.unwrap();
         });
         let manifest = Manifest::from_author_slice(include_bytes!("../plugin.json")).unwrap();
         let handshake = Handshake {
@@ -232,5 +233,61 @@ async fn account_switch_uses_saved_rules_and_preserves_unmatched_requests() {
             .await,
         r#"{"model":"m","service_tier":"default"}"#
     );
+    host.send(Message::Shutdown, vec![]).await;
+}
+
+#[tokio::test]
+async fn account_and_weight_pages_share_one_management_session() {
+    let mut host = Host::start().await;
+    let (_, bytes) = host
+        .invoke(
+            Stage::Registration,
+            "management.register",
+            json!({}),
+            vec![],
+        )
+        .await;
+    let directory: Value = serde_json::from_slice(&bytes).unwrap();
+    let pages = directory["pages"].as_array().unwrap();
+    assert!(pages.iter().any(|p| p["id"] == "accounts"));
+    assert!(pages.iter().any(|p| p["id"] == "subscription-weights"));
+    let (response, bytes) = host
+        .invoke(
+            Stage::Management,
+            "management.handle",
+            json!({"method":"GET","path":"settings","query":""}),
+            vec![],
+        )
+        .await;
+    assert_eq!(response["status"], 200);
+    let settings: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(settings["planTypes"], "plus");
+    let (invalid, _) = host
+        .invoke(
+            Stage::Management,
+            "management.handle",
+            json!({"method":"POST","path":"settings","query":"","content_type":"application/json"}),
+            serde_json::to_vec(&json!({"minWeight":50,"maxWeight":10})).unwrap(),
+        )
+        .await;
+    assert_eq!(invalid["status"], 400);
+    assert_eq!(
+        host.save(
+            None,
+            json!({"a":{"mode":"fast","models":[]}, "b":{"mode":"ultrafast","models":[]}})
+        )
+        .await,
+        200
+    );
+    assert_eq!(
+        host.save(
+            Some(1),
+            json!({"a":null, "b":{"mode":"disabled","models":["*"]}})
+        )
+        .await,
+        400
+    );
+    assert_eq!(host.record["version"], 1);
+    assert_eq!(host.record["value"]["a"]["mode"], "fast");
     host.send(Message::Shutdown, vec![]).await;
 }

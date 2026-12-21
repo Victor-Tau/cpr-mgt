@@ -10,6 +10,10 @@ export interface Account {
   name: string
   email: string | null
   enabled: boolean
+  planTypeDisplay: string
+  status: string
+  groups: { id: string, name: string }[]
+  weight: number
 }
 export interface Snapshot {
   version: number | null

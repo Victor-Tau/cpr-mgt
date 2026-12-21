@@ -4,14 +4,17 @@ use gateway_plugin_sdk::client::{PluginSession, SessionConfig};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let plugin = cpr_mgt::plugin()?;
-    PluginSession::accept(
+    let mut session = PluginSession::accept(
         tokio::io::stdin(),
         tokio::io::stdout(),
         SessionConfig::default(),
     )
-    .await?
-    .run(plugin)
     .await?;
+    session.set_call_budgets(gateway_plugin_sdk::CallBudgets::from([(
+        gateway_plugin_sdk::Stage::Management,
+        170_000,
+    )]))?;
+    let plugin = cpr_mgt::plugin(session.handshake())?;
+    session.run(plugin).await?;
     Ok(())
 }

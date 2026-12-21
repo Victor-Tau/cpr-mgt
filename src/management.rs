@@ -1,6 +1,6 @@
 //! 注册管理页面，分页读取 OpenAI 账号并按版本合并修改
 
-use crate::{policy::Rule, state};
+use crate::{gateway, policy::Rule, state};
 use gateway_plugin_sdk::{
     ErrorCode, Manifest, PluginFault,
     call::{data::AccountFactsQuery, management::*},
@@ -14,19 +14,27 @@ const JSON: &str = "application/json";
 
 pub fn registration(manifest: &Manifest) -> ManagementRegistration {
     ManagementRegistration {
-        routes: ["GET", "POST"]
-            .into_iter()
-            .map(|method| ManagementRoute {
-                method: method.into(),
-                path: "policies".into(),
-                request_content_types: if method == "POST" {
-                    vec![JSON.into()]
-                } else {
-                    vec![]
-                },
-                response_content_types: vec![JSON.into()],
-            })
-            .collect(),
+        routes: [
+            ("GET", "policies"),
+            ("POST", "policies"),
+            ("GET", "options"),
+            ("GET", "settings"),
+            ("POST", "settings"),
+            ("POST", "preview"),
+            ("POST", "apply"),
+        ]
+        .into_iter()
+        .map(|(method, path)| ManagementRoute {
+            method: method.into(),
+            path: path.into(),
+            request_content_types: if method == "POST" {
+                vec![JSON.into()]
+            } else {
+                vec![]
+            },
+            response_content_types: vec![JSON.into()],
+        })
+        .collect(),
         resources: manifest
             .resources
             .keys()
@@ -36,27 +44,30 @@ pub fn registration(manifest: &Manifest) -> ManagementRegistration {
                 public: false,
             })
             .collect(),
-        pages: vec![ManagementPage {
-            id: "accounts".into(),
-            title: manifest.display_name.clone(),
-            description: Some("为 OpenAI Responses 账号设置服务档位，按实际选中的账号生效".into()),
-            entry: "web/index.html".into(),
-            icon: None,
-        }],
+        pages: vec![
+            ManagementPage {
+                id: "accounts".into(),
+                title: "账号列表".into(),
+                description: Some(
+                    "查看 OpenAI 账号的套餐、分组和调度状态，批量编辑账号配置".into(),
+                ),
+                entry: "web/index.html".into(),
+                icon: None,
+            },
+            ManagementPage {
+                id: "subscription-weights".into(),
+                title: "订阅权重编排".into(),
+                description: Some("按订阅周期计算建议权重，确认后更新所选账号".into()),
+                entry: "web/index.html".into(),
+                icon: None,
+            },
+        ],
         callbacks: vec![],
     }
 }
 
-#[derive(Serialize)]
-struct Account {
-    id: String,
-    name: String,
-    email: Option<String>,
-    enabled: bool,
-}
-
-async fn accounts(host: &HostClient) -> Result<Vec<Account>, PluginFault> {
-    let mut items = Vec::new();
+async fn account_ids(host: &HostClient) -> Result<std::collections::BTreeSet<String>, PluginFault> {
+    let mut items = std::collections::BTreeSet::new();
     let mut cursor = None;
     loop {
         let page = host
@@ -66,12 +77,7 @@ async fn accounts(host: &HostClient) -> Result<Vec<Account>, PluginFault> {
                 limit: 200,
             })
             .await?;
-        items.extend(page.accounts.into_iter().map(|item| Account {
-            id: item.account_id,
-            name: item.name,
-            email: item.email,
-            enabled: item.enabled,
-        }));
+        items.extend(page.accounts.into_iter().map(|item| item.account_id));
         cursor = page.next_cursor;
         if cursor.is_none() {
             return Ok(items);
@@ -110,18 +116,20 @@ pub async fn handle(call: TypedCall<ManagementRequest>) -> Reply {
     if call.request.path != "policies" || !matches!(call.request.method.as_str(), "GET" | "POST") {
         return reply(404, json!({"message":"未找到管理接口"}));
     }
-    let list = accounts(&call.host).await?;
-    let (version, mut rules) = state::load(&call.host).await?;
-    let ids: std::collections::BTreeSet<_> =
-        list.iter().map(|account| account.id.as_str()).collect();
-    rules.retain(|id, _| ids.contains(id.as_str()));
     if call.request.method == "GET" {
+        let list = match gateway::list_accounts(&call.host).await {
+            Ok(accounts) => accounts,
+            Err(error) => return reply(502, json!({"message":error.0})),
+        };
+        let (version, rules) = state::load(&call.host).await?;
         return reply(
             200,
             json!({"accounts": list, "version": version, "rules": rules}),
         );
     }
-
+    let ids = account_ids(&call.host).await?;
+    let (version, mut rules) = state::load(&call.host).await?;
+    rules.retain(|id, _| ids.contains(id));
     let Ok(update) = serde_json::from_slice::<Update>(&call.payload) else {
         return reply(400, json!({"message":"账号规则格式无效"}));
     };
