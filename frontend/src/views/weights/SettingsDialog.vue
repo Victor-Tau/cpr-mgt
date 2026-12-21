@@ -58,7 +58,7 @@ defineExpose({ open })
 </script>
 
 <template>
-  <ZDialog v-model="opened" title="编排设置" :before-close="() => pending !== 'save'">
+  <ZDialog v-model="opened" :draggable="false" title="编排设置" :before-close="() => pending !== 'save'">
     <form id="weight-settings" @submit.prevent="save">
       <div class="dialog-body">
         <p v-if="pending === 'load'" class="status" role="status">正在加载设置…</p>

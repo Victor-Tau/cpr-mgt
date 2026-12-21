@@ -70,7 +70,7 @@ defineExpose({ edit })
 </script>
 
 <template>
-  <ZDialog v-model="open" :title="batch ? '批量编辑账号' : '编辑账号'" :before-close="() => !saving" width="34rem">
+  <ZDialog v-model="open" :draggable="false" :title="batch ? '批量编辑账号' : '编辑账号'" :before-close="() => !saving" width="34rem">
     <div class="form-stack">
       <div class="muted break-all">
         {{ batch ? '已选择 ' + targets.length + ' 个账号' : targets[0]?.name || targets[0]?.email }}
