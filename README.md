@@ -4,12 +4,12 @@
 
 ## 安装和升级
 
-在插件管理中选择 GitHub 来源，填写 `Victor-Tau/cpr-mgt`，标签填写 `v0.2.0`。也可从 [Releases](https://github.com/Victor-Tau/cpr-mgt/releases) 下载 Linux x86_64 的 `.tar.gz` 和对应的 `.sha256`，校验后上传安装包。插件以宿主身份运行，请核对来源后再接受完整信任。
+在插件管理中上传本地构建的 `.tar.gz`，或选择 GitHub 来源，填写 `Victor-Tau/cpr-mgt` 和 [Releases](https://github.com/Victor-Tau/cpr-mgt/releases) 中已发布的版本标签。插件以宿主身份运行，请核对来源后再接受完整信任。
 
 - 从 v0.1.x 升级时，在版本列表中确认切换即可。插件 ID 保持 `local.cpr-mgt`，原有服务档位规则沿用同一私有状态格式。
 - 从 v0.2.0 切换时，插件沿用原实例的编排设置。以后在「订阅权重编排 → 编排设置」中修改，变更单独存入插件私有状态。**保存变更后，CPR 3.68.0-rc.4 会阻止直接回退到缺少 `weights` 状态声明的旧版。**
 - 权重编排功能已从 [cpr-diaoyong](https://github.com/Victor-Tau/cpr-diaoyong/tree/e8153c7d2e73a55ebafea78952aa71e81eb7f23a) 合入。旧插件的独立设置不会自动迁移。首次使用请核对编排设置，尤其是排除名单。已写入宿主的账号权重无需迁移。
-- 正式版和 RC 版共用一个安装包。宿主版本声明为 `<=3.70`。CPR 当前使用的版本匹配器会对 3.68 和 3.69 的 RC 版显示兼容提醒。可在插件详情核对版本后确认尝试启动。宿主还需要支持进程协议 7、middleware v6 和 management v2，详见[插件指南](https://github.com/zyycn/codex-proxy-rs/blob/bba94881d03dd4c0559a30f7bcbe3b5e1573175e/docs/plugins.md)。
+- 宿主版本声明为 `>=3.68.0-rc.4, <=3.70`，包含 3.68.0-rc.4 及后续的 3.68.0 RC 和 3.68 至 3.70 正式版。其他版本的预发布版仍可能出现兼容提醒。宿主还需要支持进程协议 7、middleware v6 和 management v2，详见[插件指南](https://github.com/zyycn/codex-proxy-rs/blob/bba94881d03dd4c0559a30f7bcbe3b5e1573175e/docs/plugins.md)。
 
 ## 账号列表
 
@@ -53,4 +53,4 @@
 
 ## 许可
 
-v0.2.0 使用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。许可文本来自 [the-shop/mitnc](https://github.com/the-shop/mitnc/blob/c60939f0d38bcd3368c16680de33d2cf96adb87a/LICENSE)。第三方依赖沿用各自许可。
+本插件使用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。许可文本来自 [the-shop/mitnc](https://github.com/the-shop/mitnc/blob/c60939f0d38bcd3368c16680de33d2cf96adb87a/LICENSE)。第三方依赖沿用各自许可。

@@ -429,3 +429,13 @@ async fn weight_settings_use_all_host_choices_and_persist_independently() {
     );
     restarted.send(Message::Shutdown, vec![]).await;
 }
+
+#[test]
+fn manifest_matches_target_rc_and_stable_releases() {
+    let manifest = Manifest::from_author_slice(include_bytes!("../plugin.json")).unwrap();
+    let range = manifest.engines.codex_proxy_rs;
+    for version in ["3.68.0-rc.4", "3.68.0", "3.69.0", "3.70.1"] {
+        assert!(range.matches(&version.parse().unwrap()), "{version}");
+    }
+    assert!(!range.matches(&"3.71.0".parse().unwrap()));
+}

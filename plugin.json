@@ -3,11 +3,11 @@
   "publisher": "local",
   "name": "cpr-mgt",
   "displayName": "账号配置",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "管理 OpenAI 账号，批量设置服务档位，按订阅周期预览和应用账号权重",
   "license": "LicenseRef-MITNC-1.0",
   "engines": {
-    "codex-proxy-rs": "<=3.70"
+    "codex-proxy-rs": ">=3.68.0-rc.4, <=3.70"
   },
   "main": "bin/cpr-mgt",
   "runtime": "trustedProcess",
