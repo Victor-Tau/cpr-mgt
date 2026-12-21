@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Row, Status } from '../../api/modules/weights'
 import { defineTableColumns, ZTable } from '@codex-proxy/ui/table'
+import PlanBadge from '../accounts/PlanBadge.vue'
 
 const props = defineProps<{ rows: Row[], disabled: boolean }>()
 const selected = defineModel<string[]>({ required: true })
@@ -33,7 +34,7 @@ const labels: Record<Status, string> = {
     <template #label="{ row }">
       <div class="identity"><strong>{{ row.label }}</strong><small>{{ row.id }}</small></div>
     </template>
-    <template #planType="{ row }"><span class="capitalize">{{ row.planType || '—' }}</span></template>
+    <template #planType="{ row }"><PlanBadge v-if="row.planType" :label="row.planType" class="capitalize" /><span v-else>—</span></template>
     <template #suggestedWeight="{ row }">
       <strong :class="{ fast: row.suggestedWeight !== null && row.suggestedWeight !== row.currentWeight }">{{ row.suggestedWeight ?? '—' }}</strong>
     </template>

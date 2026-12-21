@@ -1,6 +1,8 @@
 import type { TableRowKey, TableSort } from '@codex-proxy/ui/table'
+import type { AccountQuota, BatchResult, ResetCredits } from '../../api/modules/accountSettings'
 import type { Account, Mode, Rule, Snapshot } from '../../api/modules/policies'
 import { computed, ref, shallowRef, watch } from 'vue'
+import { queryResetCredits } from '../../api/modules/accountSettings'
 import { loadAccounts, saveRules } from '../../api/modules/policies'
 
 export interface Row extends Account {
@@ -33,6 +35,9 @@ export function useAccounts() {
   const loading = ref(false)
   const error = ref('')
   const notice = ref('')
+  const cards = shallowRef(new Map<string, BatchResult<ResetCredits>>())
+  const cardProgress = ref<{ done: number, total: number }>()
+  const cardNotice = ref('')
   const selected = ref<TableRowKey[]>([])
   const query = ref('')
   const status = ref<string>()
@@ -87,6 +92,8 @@ export function useAccounts() {
     try {
       data.value = await loadAccounts()
       selected.value = []
+      cards.value = new Map()
+      cardNotice.value = ''
     }
     catch (e) {
       error.value = e instanceof Error ? e.message : '无法加载账号'
@@ -103,5 +110,40 @@ export function useAccounts() {
     notice.value = '已更新 ' + Object.keys(changes).length + ' 个账号'
   }
 
-  return { rows, counts, groups, plans, loading, error, notice, selected, query, status, group, plan, tier, page, size, sort, results, visible, targets, load, save }
+  function updateQuota(items: BatchResult<AccountQuota['quotaSettings']>[]) {
+    const updated = new Map(items.flatMap(item => 'data' in item ? [[item.accountId, item.data] as const] : []))
+    data.value = {
+      ...data.value,
+      accounts: data.value.accounts.map(account => updated.has(account.id)
+        ? { ...account, quotaSettings: updated.get(account.id) }
+        : account),
+    }
+  }
+
+  async function loadCards(accounts: Row[]) {
+    if (cardProgress.value) return
+    const ids = accounts.filter(row => row.capabilities?.resetCredits).map(row => row.id)
+    if (!ids.length) return
+    const skipped = accounts.length - ids.length
+    cardProgress.value = { done: 0, total: ids.length }
+    cardNotice.value = ''
+    let failed = 0
+    try {
+      await queryResetCredits(ids, (items) => {
+        cards.value = new Map([...cards.value, ...items.map(item => [item.accountId, item] as const)])
+        cardProgress.value!.done += items.length
+        failed += items.filter(item => 'error' in item).length
+      })
+      cardNotice.value = [
+        `重置卡查询成功 ${ids.length - failed} 个账号`,
+        failed ? `失败 ${failed} 个` : '',
+        skipped ? `不支持查询 ${skipped} 个` : '',
+      ].filter(Boolean).join('，')
+    }
+    finally {
+      cardProgress.value = undefined
+    }
+  }
+
+  return { rows, counts, groups, plans, loading, error, notice, selected, query, status, group, plan, tier, page, size, sort, results, visible, targets, load, save, updateQuota, cards, cardProgress, cardNotice, loadCards }
 }

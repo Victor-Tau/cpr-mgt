@@ -11,40 +11,45 @@ import { modes } from './useAccounts'
 const props = defineProps<{ save: (changes: Record<string, Rule | null>) => Promise<void> }>()
 const open = ref(false)
 const targets = shallowRef<Row[]>([])
-const mode = ref('')
+const mode = ref('keep')
 const scope = ref('keep')
 const text = ref('')
 const saving = ref(false)
 const error = ref('')
-const batch = computed(() => targets.value.length > 1)
+const batch = ref(false)
+const modeOptions = computed(() => batch.value ? [{ value: 'keep', label: '不修改' }, ...modes] : modes)
 const scopeOptions = computed(() => [
-  ...(batch.value ? [{ value: 'keep', label: '保留各自范围' }] : []),
+  ...(batch.value ? [{ value: 'keep', label: '不修改' }] : []),
   { value: 'all', label: '全部模型' },
   { value: 'list', label: '指定模型' },
 ])
 const models = computed(() => [...new Set(text.value.split(/[\s,，]+/u).filter(Boolean))].sort())
 const changes = computed(() => {
   const result: Record<string, Rule | null> = Object.create(null)
-  if (!mode.value) return result
   for (const row of targets.value) {
-    if (mode.value === 'inherit') {
+    const nextMode = mode.value === 'keep' ? row.mode : mode.value
+    if (nextMode === 'inherit') {
       if (row.mode !== 'inherit') result[row.id] = null
       continue
     }
     const ids = scope.value === 'keep' ? row.models : scope.value === 'list' ? models.value : []
-    if (mode.value !== row.mode || ids.join('\n') !== row.models.join('\n'))
-      result[row.id] = { mode: mode.value as Rule['mode'], models: ids }
+    if (nextMode !== row.mode || ids.join('\n') !== row.models.join('\n'))
+      result[row.id] = { mode: nextMode as Rule['mode'], models: ids }
   }
   return result
 })
 const count = computed(() => Object.keys(changes.value).length)
-const invalid = computed(() => mode.value !== 'inherit' && scope.value === 'list'
+const scopedMode = computed(() => mode.value === 'keep'
+  ? targets.value.some(row => row.mode !== 'inherit')
+  : mode.value !== 'inherit')
+const invalid = computed(() => scopedMode.value && scope.value === 'list'
   && (!models.value.length || models.value.some(id => id.includes('*'))))
 
-function edit(accounts: Row[]) {
+function edit(accounts: Row[], isBatch = false) {
   targets.value = accounts
+  batch.value = isBatch
   const first = accounts[0]!
-  mode.value = accounts.every(row => row.mode === first.mode) ? first.mode : ''
+  mode.value = batch.value ? 'keep' : first.mode
   scope.value = batch.value ? 'keep' : first.models.length ? 'list' : 'all'
   text.value = batch.value ? '' : first.models.join('\n')
   error.value = ''
@@ -82,13 +87,13 @@ defineExpose({ edit })
       </div>
       <div class="field">
         <strong>服务档位</strong>
-        <ZSegmented v-model="mode" :options="modes" :disabled="saving" aria-label="服务档位" />
-        <small v-if="!mode">所选账号当前档位不同，请选择要应用的档位</small>
+        <ZSegmented v-model="mode" :options="modeOptions" :disabled="saving" aria-label="服务档位" />
+        <small v-if="mode === 'keep'">保留各账号的当前服务档位</small>
         <small v-else-if="mode === 'inherit'">移除账号规则，跟随宿主策略</small>
         <small v-else-if="mode === 'disabled'">仅将加速请求降至标准档，保留其他档位</small>
         <small v-else>覆盖分组策略，不自动降档。模型不支持时可能请求失败或产生额外费用</small>
       </div>
-      <div v-if="mode && mode !== 'inherit'" class="field">
+      <div v-if="scopedMode" class="field">
         <strong>模型范围</strong>
         <ZSegmented v-model="scope" :options="scopeOptions" :disabled="saving" aria-label="模型范围" />
         <small v-if="scope === 'keep'">已有规则保留各自的模型范围，原先继承的账号将应用到全部模型</small>

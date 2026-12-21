@@ -1,4 +1,4 @@
-//! 通过宿主 HTTP 分派查询账号和订阅，并提交仅包含权重的批量更新
+//! 通过宿主 HTTP 分派查询和更新账号配置
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -14,7 +14,7 @@ use serde_json::json;
 const PAGE_SIZE: &str = "100";
 const GROUP_CONCURRENCY: usize = 4;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
-const ACCOUNT_PATH: &str = "/api/admin/accounts";
+pub(crate) const ACCOUNT_PATH: &str = "/api/admin/accounts";
 
 #[derive(Debug)]
 pub(crate) struct GatewayError(pub(crate) String);
@@ -109,7 +109,7 @@ pub(crate) struct Subscription {
     pub(crate) expires_at_display: String,
 }
 
-async fn admin<T: DeserializeOwned>(
+pub(crate) async fn admin<T: DeserializeOwned>(
     host: &HostClient,
     path: &str,
     params: &[(&str, &str)],
@@ -210,9 +210,12 @@ pub(crate) struct AccountRow {
     email: Option<String>,
     enabled: bool,
     status: String,
+    plan_type: Option<String>,
     plan_type_display: String,
     weight: u16,
     groups: Vec<Group>,
+    #[serde(flatten)]
+    quota: crate::account_settings::AccountQuota,
 }
 
 pub(crate) async fn list_accounts(host: &HostClient) -> Result<Vec<AccountRow>, GatewayError> {
@@ -303,19 +306,25 @@ pub(crate) async fn update_weight(
     ids: &[&str],
     weight: u16,
 ) -> Result<(), GatewayError> {
+    update_accounts(host, ids, json!({ "weight": weight })).await
+}
+
+pub(crate) async fn update_accounts(
+    host: &HostClient,
+    ids: &[&str],
+    mut settings: serde_json::Value,
+) -> Result<(), GatewayError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct UpdateResult {
         account_ids: Vec<String>,
     }
+    settings["accountIds"] = json!(ids);
     let result: UpdateResult = admin(
         host,
         "/api/admin/accounts/batch-update",
         &[],
-        Some(json!({
-            "accountIds": ids,
-            "weight": weight,
-        })),
+        Some(settings),
     )
     .await?;
     if result.account_ids.len() != ids.len()
@@ -323,7 +332,7 @@ pub(crate) async fn update_weight(
             .iter()
             .any(|id| !result.account_ids.iter().any(|actual| actual == id))
     {
-        return Err(GatewayError("宿主返回的更新账号与预览不一致".into()));
+        return Err(GatewayError("宿主返回的更新账号与提交内容不一致".into()));
     }
     Ok(())
 }

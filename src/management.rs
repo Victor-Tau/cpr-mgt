@@ -1,11 +1,6 @@
 //! 注册管理页面，分页读取 OpenAI 账号并按版本合并修改
 
-use crate::{
-    cache::RuleCache,
-    gateway,
-    policy::Rule,
-    state,
-};
+use crate::{cache::RuleCache, gateway, policy::Rule, state};
 use gateway_plugin_sdk::{
     ErrorCode, Manifest, PluginFault,
     call::{data::AccountFactsQuery, management::*},
@@ -22,6 +17,9 @@ pub fn registration(manifest: &Manifest) -> ManagementRegistration {
         routes: [
             ("GET", "policies"),
             ("POST", "policies"),
+            ("POST", "quota-settings"),
+            ("POST", "reset-credit-automation"),
+            ("POST", "reset-credits"),
             ("GET", "options"),
             ("GET", "settings"),
             ("POST", "settings"),
@@ -71,7 +69,9 @@ pub fn registration(manifest: &Manifest) -> ManagementRegistration {
     }
 }
 
-async fn account_ids(host: &HostClient) -> Result<std::collections::BTreeSet<String>, PluginFault> {
+pub(crate) async fn account_ids(
+    host: &HostClient,
+) -> Result<std::collections::BTreeSet<String>, PluginFault> {
     let mut items = std::collections::BTreeSet::new();
     let mut cursor = None;
     loop {
@@ -97,11 +97,11 @@ struct Update {
     changes: BTreeMap<String, Option<Rule>>,
 }
 
-type Reply = Result<TypedReply<ManagementResponse>, PluginFault>;
+pub(crate) type Reply = Result<TypedReply<ManagementResponse>, PluginFault>;
 
-fn reply(status: u16, value: impl Serialize) -> Reply {
+pub(crate) fn reply(status: u16, value: impl Serialize) -> Reply {
     let bytes = serde_json::to_vec(&value)
-        .map_err(|_| PluginFault::new(ErrorCode::Fault, "Cannot encode policies."))?;
+        .map_err(|_| PluginFault::new(ErrorCode::Fault, "Cannot encode management response."))?;
     Ok(TypedReply::new(ManagementResponse {
         status,
         content_type: JSON.into(),

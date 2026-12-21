@@ -129,3 +129,29 @@ small, .muted { color: var(--z-color-text-secondary); font-size: var(--z-font-si
   *, *::before, *::after { transition: none !important; animation: none !important; }
   .metric:hover:not(:active), .metric:active { transform: none; }
 }
+
+.plan-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 7px;
+  vertical-align: middle;
+  font-weight: 700;
+}
+.plan-badge[data-color=cyan] { background: var(--z-color-cyan-container-strong); color: var(--z-color-cyan-on-container); }
+.plan-badge[data-color=blue] { background: var(--z-color-blue-container-strong); color: var(--z-color-blue-on-container); }
+.plan-badge[data-color=orange] { background: var(--z-color-orange-container-strong); color: var(--z-color-orange-on-container); }
+.plan-badge[data-color=green] { background: var(--z-color-green-container-strong); color: var(--z-color-green-on-container); }
+.plan-badge[data-color^=purple] { background: var(--z-color-purple-container); color: var(--z-color-purple-on-container); }
+.plan-badge[data-color=purple] { background: color-mix(in srgb, var(--z-color-purple-container), var(--z-color-purple-container-strong)); }
+.plan-badge[data-color=purple-strong] { background: var(--z-color-purple-container-strong); }
+.quota-bucket {
+  padding: 12px;
+  border-radius: var(--z-border-radius);
+  overflow-wrap: anywhere;
+  background: var(--z-color-fill-tertiary);
+}
+.card-list { display: grid; gap: 8px; }
+@media (max-width: 760px) {
+  .compact-meta .plan-badge { padding-block: 0; font-size: inherit; }
+}

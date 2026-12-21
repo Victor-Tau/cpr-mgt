@@ -1,3 +1,4 @@
+import type { AccountQuota } from './accountSettings'
 import { request } from '../request'
 
 export type Mode = 'inherit' | 'fast' | 'ultrafast' | 'disabled'
@@ -5,11 +6,12 @@ export interface Rule {
   mode: Exclude<Mode, 'inherit'>
   models: string[]
 }
-export interface Account {
+export interface Account extends Partial<AccountQuota> {
   id: string
   name: string
   email: string | null
   enabled: boolean
+  planType?: string | null
   planTypeDisplay: string
   status: string
   groups: { id: string, name: string }[]
