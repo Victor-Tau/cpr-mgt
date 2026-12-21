@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     gateway::{self, Account, AccountSelection, GatewayError, Group, Subscription},
     ranking::{self, Order, Status, WeightPolicy},
+    state::WEIGHTS,
 };
 
 const JSON: &str = "application/json";
@@ -27,11 +28,11 @@ const PREVIEW_LIFETIME: Duration = Duration::from_secs(600);
 const MAX_PREVIEWS: usize = 32;
 const SUBSCRIPTION_CONCURRENCY: usize = 8;
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Configuration {
-    group_ids: String,
-    plan_types: String,
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Configuration {
+    group_ids: BTreeSet<String>,
+    plan_types: Vec<String>,
     excluded_account_ids: String,
     min_weight: u16,
     max_weight: u16,
@@ -41,33 +42,76 @@ pub(crate) struct Configuration {
 }
 
 impl Configuration {
-    fn weight_policy(&self) -> Result<WeightPolicy, &'static str> {
+    fn weight_policy(&self) -> Result<WeightPolicy, ApiError> {
         WeightPolicy::new(
             self.min_weight,
             self.max_weight,
             self.ranking_after_days,
             self.initial_weight,
         )
+        .map_err(|message| ApiError::new(400, message))
+    }
+
+    async fn available_groups(&self, host: &HostClient) -> Result<Vec<Group>, GatewayError> {
+        let mut groups = gateway::groups(host).await?;
+        if !self.group_ids.is_empty() {
+            groups.retain(|group| self.group_ids.contains(&group.id));
+        }
+        Ok(groups)
     }
 }
 
-impl Default for Configuration {
-    fn default() -> Self {
+/// CPR 切换版本时保留旧实例的显式参数，只在尚未保存私有设置时使用
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct InstanceDefaults {
+    group_ids: String,
+    plan_types: Option<String>,
+    excluded_account_ids: String,
+    min_weight: Option<u16>,
+    max_weight: Option<u16>,
+    ranking_after_days: u16,
+    initial_weight: Option<u16>,
+}
+
+impl From<InstanceDefaults> for Configuration {
+    fn from(legacy: InstanceDefaults) -> Self {
         Self {
-            group_ids: String::new(),
-            plan_types: "plus".into(),
-            excluded_account_ids: String::new(),
-            min_weight: 1,
-            max_weight: 100,
-            ranking_after_days: 0,
-            initial_weight: None,
+            group_ids: split_setting(&legacy.group_ids)
+                .map(str::to_owned)
+                .collect(),
+            plan_types: normalized_plans(split_setting(
+                legacy.plan_types.as_deref().unwrap_or("plus"),
+            )),
+            excluded_account_ids: legacy.excluded_account_ids,
+            min_weight: legacy.min_weight.unwrap_or(1),
+            max_weight: legacy.max_weight.unwrap_or(100),
+            ranking_after_days: legacy.ranking_after_days,
+            initial_weight: legacy.initial_weight,
         }
     }
+}
+
+// 未配置 Plus 时页面默认选中首个套餐，去重须保留选择顺序
+fn normalized_plans<'a>(plans: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    plans
+        .map(str::to_ascii_lowercase)
+        .filter(|plan| seen.insert(plan.clone()))
+        .collect()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SettingsUpdate {
+    version: Option<u64>,
+    settings: Configuration,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PreviewRequest {
+    version: Option<u64>,
     group_ids: BTreeSet<String>,
     plan_types: BTreeSet<String>,
     order: Order,
@@ -98,12 +142,7 @@ impl Preview {
 }
 
 pub(crate) struct App {
-    configuration: Configuration,
-    artifact_sha256: String,
-    group_ids: BTreeSet<String>,
-    plan_types: Vec<String>,
-    excluded_account_ids: BTreeSet<String>,
-    weight_policy: Result<WeightPolicy, &'static str>,
+    defaults: Configuration,
     previews: Mutex<BTreeMap<Uuid, Preview>>,
     applying: Mutex<()>,
 }
@@ -146,25 +185,19 @@ fn ok(body: Value) -> Response {
 }
 
 impl App {
-    pub(crate) fn new(config: Configuration, artifact_sha256: String) -> Self {
-        let mut seen = BTreeSet::new();
-        let plan_types = split_setting(&config.plan_types)
-            .map(str::to_ascii_lowercase)
-            .filter(|plan| seen.insert(plan.clone()))
-            .collect();
+    pub(crate) fn new(defaults: InstanceDefaults) -> Self {
         Self {
-            group_ids: split_setting(&config.group_ids)
-                .map(str::to_owned)
-                .collect(),
-            plan_types,
-            excluded_account_ids: split_setting(&config.excluded_account_ids)
-                .map(str::to_owned)
-                .collect(),
-            weight_policy: config.weight_policy(),
-            configuration: config,
-            artifact_sha256,
+            defaults: defaults.into(),
             previews: Mutex::default(),
             applying: Mutex::default(),
+        }
+    }
+
+    async fn settings(&self, host: &HostClient) -> Result<(Option<u64>, Configuration), ApiError> {
+        match WEIGHTS.load(host).await {
+            Ok(Some((version, settings))) => Ok((Some(version), settings)),
+            Ok(None) => Ok((None, self.defaults.clone())),
+            Err(_) => Err(ApiError::new(502, "读取编排设置失败，请重新加载")),
         }
     }
 
@@ -174,12 +207,9 @@ impl App {
     ) -> Result<TypedReply<ManagementResponse>, PluginFault> {
         let result = match (call.request.method.as_str(), call.request.path.as_str()) {
             ("GET", "options") => self.options(&call.host).await,
-            ("GET", "settings") => Ok(ok(json!(self.configuration))),
+            ("GET", "settings") => self.settings_form(&call.host).await,
             ("POST", "settings") => match parse(&call.payload) {
-                Ok(configuration) => {
-                    self.save_settings(&call.host, &call.context.instance_id, configuration)
-                        .await
-                }
+                Ok(update) => self.save_settings(&call.host, update).await,
                 Err(error) => Err(error),
             },
             ("POST", "preview") => match parse(&call.payload) {
@@ -204,23 +234,40 @@ impl App {
         .with_payload(payload))
     }
 
+    async fn settings_form(&self, host: &HostClient) -> Result<Response, ApiError> {
+        let (version, settings) = self.settings(host).await?;
+        let (groups, plans) = tokio::try_join!(gateway::groups(host), gateway::plans(host))?;
+        Ok(ok(json!({
+            "version": version,
+            "settings": settings,
+            "groups": groups,
+            "plans": plans,
+        })))
+    }
+
     async fn save_settings(
         &self,
         host: &HostClient,
-        instance_id: &str,
-        configuration: Configuration,
+        update: SettingsUpdate,
     ) -> Result<Response, ApiError> {
-        configuration
-            .weight_policy()
-            .map_err(|message| ApiError::new(400, message))?;
-        if !configuration
-            .plan_types
-            .bytes()
-            .any(|value| value.is_ascii_alphanumeric())
+        let SettingsUpdate {
+            version,
+            mut settings,
+        } = update;
+        settings.plan_types = normalized_plans(settings.plan_types.iter().map(String::as_str));
+        settings.weight_policy()?;
+        if settings.plan_types.is_empty()
+            || settings
+                .plan_types
+                .iter()
+                .any(|plan| plan.trim().is_empty())
         {
-            return Err(ApiError::new(400, "请填写可编排的套餐，例如 plus"));
+            return Err(ApiError::new(400, "请至少选择一个订阅套餐"));
         }
-        if configuration
+        if settings.group_ids.iter().any(|id| id.trim().is_empty()) {
+            return Err(ApiError::new(400, "分组 ID 不能为空"));
+        }
+        if settings
             .initial_weight
             .is_some_and(|weight| !(1..=100).contains(&weight))
         {
@@ -229,56 +276,47 @@ impl App {
                 "未满排序天数时的权重必须介于 1 和 100 之间",
             ));
         }
-        if configuration == self.configuration {
-            return Ok(ok(json!({ "changed": false })));
-        }
         let _writing = self
             .applying
             .try_lock()
             .map_err(|_| ApiError::new(409, "正在保存设置或应用权重，请稍后再试"))?;
-        let stale = || ApiError::new(409, "插件设置已变更，请重新打开设置后再试");
-        let instance = gateway::plugin_instance(host, instance_id)
-            .await?
-            .ok_or_else(stale)?;
-        if instance.artifact_sha256 != self.artifact_sha256
-            || !instance.enabled
-            || serde_json::from_value::<Configuration>(instance.configuration.clone())
-                .ok()
-                .as_ref()
-                != Some(&self.configuration)
-        {
+        let stale = || ApiError::new(409, "编排设置已变更，请重新打开设置后再试");
+        let (current_version, current) = self.settings(host).await?;
+        if version != current_version {
             return Err(stale());
         }
-        gateway::save_plugin_configuration(host, instance, json!(configuration)).await?;
+        if current == settings {
+            return Ok(ok(json!({ "changed": false })));
+        }
+        WEIGHTS
+            .save(host, version, &settings)
+            .await
+            .map_err(|error| match error.code {
+                ErrorCode::Conflict => stale(),
+                ErrorCode::Capacity => ApiError::new(413, "编排设置超出存储限额"),
+                _ => ApiError::new(502, "保存结果未确认，请重新打开编排设置核对"),
+            })?;
         self.previews.lock().await.clear();
         Ok(ok(json!({ "changed": true })))
     }
 
-    async fn available_groups(&self, host: &HostClient) -> Result<Vec<Group>, GatewayError> {
-        let mut groups = gateway::groups(host).await?;
-        if !self.group_ids.is_empty() {
-            groups.retain(|group| self.group_ids.contains(&group.id));
-        }
-        Ok(groups)
-    }
-
     async fn options(&self, host: &HostClient) -> Result<Response, ApiError> {
-        let weight_policy = self
-            .weight_policy
-            .map_err(|message| ApiError::new(400, message))?;
+        let (version, settings) = self.settings(host).await?;
+        let weight_policy = settings.weight_policy()?;
         Ok(ok(json!({
-            "groups": self.available_groups(host).await?,
-            "planTypes": self.plan_types,
+            "version": version,
+            "groups": settings.available_groups(host).await?,
+            "planTypes": settings.plan_types,
             "weightPolicy": weight_policy,
         })))
     }
 
     async fn query_account<'a>(
-        &self,
+        excluded: &BTreeSet<&str>,
         host: &HostClient,
         account: &'a Account,
     ) -> (&'a Account, Result<Subscription, Status>) {
-        let period = if self.excluded_account_ids.contains(&account.id) {
+        let period = if excluded.contains(account.id.as_str()) {
             Err(Status::Excluded)
         } else if !account.enabled {
             Err(Status::Disabled)
@@ -299,24 +337,27 @@ impl App {
         host: &HostClient,
         request: PreviewRequest,
     ) -> Result<Response, ApiError> {
-        let weight_policy = self
-            .weight_policy
-            .map_err(|message| ApiError::new(400, message))?;
+        let (version, settings) = self.settings(host).await?;
+        if request.version != version {
+            return Err(ApiError::new(409, "编排设置已变更，请刷新页面后重新查询"));
+        }
+        let weight_policy = settings.weight_policy()?;
         if request.group_ids.is_empty() || request.plan_types.is_empty() {
             return Err(ApiError::new(400, "请选择账号分组和订阅套餐"));
         }
         if request
             .plan_types
             .iter()
-            .any(|plan| !self.plan_types.contains(plan))
+            .any(|plan| !settings.plan_types.contains(plan))
         {
             return Err(ApiError::new(400, "所选套餐不在插件配置范围内"));
         }
-        let selection = self.selected_accounts(host, &request).await?;
+        let selection = Self::selected_accounts(host, &settings, &request).await?;
+        let excluded: BTreeSet<_> = split_setting(&settings.excluded_account_ids).collect();
         let queries: Vec<_> = selection
             .accounts
             .values()
-            .map(|account| self.query_account(host, account))
+            .map(|account| Self::query_account(&excluded, host, account))
             .collect();
         let results = stream::iter(queries)
             .buffer_unordered(SUBSCRIPTION_CONCURRENCY)
@@ -360,11 +401,11 @@ impl App {
     }
 
     async fn selected_accounts(
-        &self,
         host: &HostClient,
+        settings: &Configuration,
         request: &PreviewRequest,
     ) -> Result<AccountSelection, ApiError> {
-        let available_groups: BTreeSet<_> = self
+        let available_groups: BTreeSet<_> = settings
             .available_groups(host)
             .await?
             .into_iter()
@@ -404,7 +445,11 @@ impl App {
             batches.entry(*weight).or_default().push(account_id);
         }
 
-        let current = self.selected_accounts(host, &preview.request).await?;
+        let (version, settings) = self.settings(host).await?;
+        if preview.request.version != version {
+            return Err(ApiError::new(409, "编排设置已变更，请刷新页面后重新查询"));
+        }
+        let current = Self::selected_accounts(host, &settings, &preview.request).await?;
         if current != preview.selection || !preview.is_valid() {
             return Err(ApiError::new(
                 409,

@@ -1,6 +1,7 @@
 import { request } from '../request'
 
 export interface Options {
+  version: number | null
   groups: { id: string, name: string }[]
   planTypes: string[]
   weightPolicy: {
@@ -12,13 +13,20 @@ export interface Options {
 }
 
 export interface Settings {
-  groupIds: string
-  planTypes: string
+  groupIds: string[]
+  planTypes: string[]
   excludedAccountIds: string
   minWeight: number
   maxWeight: number
   rankingAfterDays: number
   initialWeight?: number
+}
+
+interface SettingsForm {
+  version: number | null
+  settings: Settings
+  groups: Options['groups']
+  plans: Record<string, string>
 }
 
 export type Order = 'startsAt' | 'expiresAt'
@@ -41,11 +49,12 @@ export interface Preview {
 }
 
 export const getOptions = () => request<Options>('options')
-export const getSettings = () => request<Settings>('settings')
-export const saveSettings = (settings: Settings) => request<{ changed: boolean }>('settings', settings)
+export const getSettings = () => request<SettingsForm>('settings')
+export const saveSettings = (version: number | null, settings: Settings) =>
+  request<{ changed: boolean }>('settings', { version, settings })
 
-export const queryPreview = (groupIds: string[], planTypes: string[], order: Order) =>
-  request<Preview>('preview', { groupIds, planTypes, order })
+export const queryPreview = (version: number | null, groupIds: string[], planTypes: string[], order: Order) =>
+  request<Preview>('preview', { version, groupIds, planTypes, order })
 
 export const applyPreview = (previewId: string, accountIds: string[]) =>
   request<{ applied: number }>('apply', { previewId, accountIds })

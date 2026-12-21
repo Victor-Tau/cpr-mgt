@@ -5,7 +5,10 @@ use gateway_plugin_sdk::{
     call::{
         data::ACCOUNTS_LIST,
         host::{STATE_GET, STATE_PUT},
-        middleware::NEXT_METHOD,
+        middleware::{
+            NEXT_METHOD,
+            http::{BODY_READ_METHOD, DISPATCH_METHOD},
+        },
     },
     client::{PluginSession, SessionConfig, read_frame, write_frame},
 };
@@ -15,12 +18,16 @@ use tokio::io::{DuplexStream, duplex, split};
 struct Host {
     pipe: DuplexStream,
     id: u64,
-    record: Value,
+    records: Value,
     forwarded: Option<Vec<u8>>,
 }
 
 impl Host {
     async fn start() -> Self {
+        Self::with_configuration(json!({})).await
+    }
+
+    async fn with_configuration(configuration: Value) -> Self {
         let (mut pipe, plugin) = duplex(65536);
         let (reader, writer) = split(plugin);
         tokio::spawn(async move {
@@ -38,7 +45,7 @@ impl Host {
             instance_id: "test".into(),
             generation: 1,
             incarnation: "test".into(),
-            configuration: json!({}),
+            configuration,
             contributes: manifest.contributes,
         };
         write_frame(&mut pipe, &Frame::control(Message::Hello { handshake }))
@@ -51,7 +58,7 @@ impl Host {
         Self {
             pipe,
             id: 1,
-            record: Value::Null,
+            records: json!({}),
             forwarded: None,
         }
     }
@@ -108,6 +115,7 @@ impl Host {
             )
             .await;
         }
+        let mut bodies = std::collections::BTreeMap::new();
         loop {
             let frame = read_frame(&mut self.pipe).await.unwrap();
             match frame.message {
@@ -130,11 +138,32 @@ impl Host {
                             })).unwrap();
                             json!({})
                         }
-                        STATE_GET => json!({"record":self.record}),
+                        DISPATCH_METHOD => {
+                            assert_eq!(params["method"], "GET");
+                            let data = admin_data(params["uri"].as_str().unwrap());
+                            bodies.insert(
+                                id.to_string(),
+                                serde_json::to_vec(&json!({"code":200,"data":data})).unwrap(),
+                            );
+                            json!({"status":200,"version":"HTTP/1.1","headers":[],"session":false,
+                                "body":{"kind":"handle","handle":id.to_string()}})
+                        }
+                        BODY_READ_METHOD => {
+                            if let Some(data) = bodies.remove(params["handle"].as_str().unwrap()) {
+                                payload = data;
+                                json!({"eof":false})
+                            } else {
+                                json!({"eof":true})
+                            }
+                        }
+                        STATE_GET => {
+                            json!({"record":self.records[params["namespace"].as_str().unwrap()]})
+                        }
                         STATE_PUT => {
-                            assert_eq!(params["expected_version"], self.record["version"]);
-                            let version = self.record["version"].as_u64().unwrap_or_default() + 1;
-                            self.record = json!({"version":version,"schema_version":1,"value":params["value"]});
+                            let record = &mut self.records[params["namespace"].as_str().unwrap()];
+                            assert_eq!(params["expected_version"], record["version"]);
+                            let version = record["version"].as_u64().unwrap_or_default() + 1;
+                            *record = json!({"version":version,"schema_version":1,"value":params["value"]});
                             json!({"version":version})
                         }
                         NEXT_METHOD => {
@@ -169,12 +198,33 @@ impl Host {
         }
     }
 
-    async fn save(&mut self, version: Option<u64>, changes: Value) -> u64 {
-        let (result,_) = self.invoke(Stage::Management,"management.handle",
-            json!({"method":"POST","path":"policies","query":"","content_type":"application/json"}),
-            serde_json::to_vec(&json!({"version":version,"changes":changes})).unwrap()).await;
-        result["status"].as_u64().unwrap()
+    async fn manage(&mut self, path: &str, body: Option<Value>) -> (u64, Value) {
+        let mut params = json!({"method":"GET","path":path,"query":""});
+        let payload = if let Some(body) = body {
+            params["method"] = json!("POST");
+            params["content_type"] = json!("application/json");
+            serde_json::to_vec(&body).unwrap()
+        } else {
+            vec![]
+        };
+        let (response, bytes) = self
+            .invoke(Stage::Management, "management.handle", params, payload)
+            .await;
+        (
+            response["status"].as_u64().unwrap(),
+            serde_json::from_slice(&bytes).unwrap(),
+        )
     }
+
+    async fn save(&mut self, version: Option<u64>, changes: Value) -> u64 {
+        self.manage(
+            "policies",
+            Some(json!({"version":version,"changes":changes})),
+        )
+        .await
+        .0
+    }
+
     async fn attempt(&mut self, account: &str, model: &str, body: &str) -> String {
         self.invoke(
             Stage::Attempt,
@@ -251,26 +301,15 @@ async fn account_and_weight_pages_share_one_management_session() {
     let pages = directory["pages"].as_array().unwrap();
     assert!(pages.iter().any(|p| p["id"] == "accounts"));
     assert!(pages.iter().any(|p| p["id"] == "subscription-weights"));
-    let (response, bytes) = host
-        .invoke(
-            Stage::Management,
-            "management.handle",
-            json!({"method":"GET","path":"settings","query":""}),
-            vec![],
-        )
-        .await;
-    assert_eq!(response["status"], 200);
-    let settings: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(settings["planTypes"], "plus");
-    let (invalid, _) = host
-        .invoke(
-            Stage::Management,
-            "management.handle",
-            json!({"method":"POST","path":"settings","query":"","content_type":"application/json"}),
-            serde_json::to_vec(&json!({"minWeight":50,"maxWeight":10})).unwrap(),
-        )
-        .await;
-    assert_eq!(invalid["status"], 400);
+    let (status, form) = host.manage("settings", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(form["settings"]["planTypes"], json!(["plus"]));
+    let mut update = json!({"version":form["version"],"settings":form["settings"]});
+    update["settings"]["minWeight"] = json!(50);
+    update["settings"]["maxWeight"] = json!(10);
+    assert_eq!(host.manage("settings", Some(update.clone())).await.0, 400);
+    update["settings"]["maxWeight"] = json!(70);
+    assert_eq!(host.manage("settings", Some(update)).await.0, 200);
     assert_eq!(
         host.save(
             None,
@@ -287,7 +326,106 @@ async fn account_and_weight_pages_share_one_management_session() {
         .await,
         400
     );
-    assert_eq!(host.record["version"], 1);
-    assert_eq!(host.record["value"]["a"]["mode"], "fast");
+    assert_eq!(host.records["tiers"]["version"], 1);
+    assert_eq!(host.records["tiers"]["value"]["a"]["mode"], "fast");
     host.send(Message::Shutdown, vec![]).await;
+}
+
+fn admin_data(uri: &str) -> Value {
+    let (path, query) = uri.split_once('?').unwrap();
+    let query =
+        form_urlencoded::parse(query.as_bytes()).collect::<std::collections::BTreeMap<_, _>>();
+    if path == "/api/admin/accounts/personal-info" {
+        assert_eq!(query["accountId"], "acct_b");
+        return json!({"subscription":{"expiresAt":"2020-01-01T00:00:00Z","expiresAtDisplay":"2020-01-01"}});
+    }
+    let page = &*query["page"];
+    let items = match path {
+        "/api/admin/account-groups/options" => {
+            assert_eq!(query["enabled"], "true");
+            match page {
+                "1" => json!([{"id":"a","name":"一组"}]),
+                "2" => json!([{"id":"b","name":"二组"}]),
+                _ => panic!("unexpected page {page}"),
+            }
+        }
+        "/api/admin/accounts" => {
+            assert_eq!(query["provider"], "openai");
+            if let Some(group) = query.get("groupId") {
+                assert_eq!(group, "b");
+                return json!({"items":[
+                    {"id":"acct_b","name":"B","planType":"ProLite","enabled":true,"weight":60,"capabilities":{"subscription":true}},
+                    {"id":"acct_skip","name":"C","planType":"prolite","enabled":true,"weight":30,"capabilities":{"subscription":true}}
+                ],"page":{"totalPages":1}});
+            }
+            match page {
+                "1" => json!([
+                    {"planType":"Plus","planTypeDisplay":"Plus","capabilities":{"subscription":true}},
+                    {"planType":null,"planTypeDisplay":"未知套餐","capabilities":{"subscription":true}},
+                    {"planType":"api","planTypeDisplay":"API","capabilities":{"subscription":false}}
+                ]),
+                "2" => json!([
+                    {"planType":"plus","planTypeDisplay":"Plus","capabilities":{"subscription":true}},
+                    {"planType":"prolite","planTypeDisplay":"ProLite","capabilities":{"subscription":true}},
+                    {"planType":"unknown","planTypeDisplay":"未知套餐","capabilities":{"subscription":true}}
+                ]),
+                _ => panic!("unexpected page {page}"),
+            }
+        }
+        _ => panic!("unexpected admin path {path}"),
+    };
+    json!({"items":items,"page":{"totalPages":2}})
+}
+
+#[tokio::test]
+async fn weight_settings_use_all_host_choices_and_persist_independently() {
+    let legacy = json!({"groupIds":"a", "planTypes":"Team，pro,TEAM", "excludedAccountIds":"acct_skip", "minWeight":4});
+    let mut host = Host::with_configuration(legacy.clone()).await;
+    let (status, form) = host.manage("settings", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        form["groups"],
+        json!([{"id":"a","name":"一组"},{"id":"b","name":"二组"}])
+    );
+    assert_eq!(form["plans"], json!({"plus":"Plus","prolite":"ProLite"}));
+    assert_eq!(form["settings"]["groupIds"], json!(["a"]));
+    assert_eq!(form["settings"]["planTypes"], json!(["team", "pro"]));
+    let mut update = json!({"version":form["version"],"settings":form["settings"]});
+    update["settings"]["groupIds"] = json!(["b"]);
+    update["settings"]["planTypes"] = json!([]);
+    assert_eq!(host.manage("settings", Some(update.clone())).await.0, 400);
+    update["settings"]["planTypes"] = json!(["prolite", "plus"]);
+    assert_eq!(
+        host.manage("settings", Some(update.clone())).await,
+        (200, json!({"changed":true}))
+    );
+    assert_eq!(host.manage("settings", Some(update.clone())).await.0, 409);
+    let (_, options) = host.manage("options", None).await;
+    assert_eq!(options["groups"], json!([{"id":"b","name":"二组"}]));
+    assert_eq!(options["planTypes"], json!(["prolite", "plus"]));
+
+    let mut query = json!({"version":form["version"],"groupIds":["b"],"planTypes":["prolite"],"order":"expiresAt"});
+    assert_eq!(host.manage("preview", Some(query.clone())).await.0, 409);
+    query["version"] = options["version"].clone();
+    let (status, preview) = host.manage("preview", Some(query)).await;
+    assert_eq!(status, 200);
+    assert_eq!(preview["rows"][0]["suggestedWeight"], 4);
+    assert_eq!(preview["rows"][1]["status"], "excluded");
+    assert!(preview["previewId"].is_string());
+    update["version"] = options["version"].clone();
+    update["settings"]["groupIds"] = json!([]);
+    assert_eq!(host.manage("settings", Some(update.clone())).await.0, 200);
+    let apply = json!({"previewId":preview["previewId"],"accountIds":["acct_b"]});
+    assert_eq!(host.manage("apply", Some(apply)).await.0, 409);
+
+    host.send(Message::Shutdown, vec![]).await;
+    let mut restarted = Host::with_configuration(legacy).await;
+    restarted.records = host.records;
+    let (_, saved) = restarted.manage("settings", None).await;
+    assert_eq!(saved["settings"], update["settings"]);
+    assert_eq!(
+        restarted.manage("options", None).await.1["groups"],
+        form["groups"]
+    );
+    restarted.send(Message::Shutdown, vec![]).await;
 }

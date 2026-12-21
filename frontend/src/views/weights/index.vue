@@ -14,7 +14,7 @@ defineOptions({ name: 'SubscriptionWeights' })
 const settingsDialog = useTemplateRef('settingsDialog')
 const options = shallowRef<Options>()
 const groupIds = shallowRef<string[]>([])
-const planTypes = shallowRef(['plus'])
+const planTypes = shallowRef<string[]>([])
 const order = shallowRef<Order>('startsAt')
 const preview = shallowRef<Preview>()
 const selected = shallowRef<string[]>([])
@@ -55,11 +55,11 @@ async function load() {
 }
 
 async function query() {
-  if (!canQuery.value) return
+  if (!canQuery.value || !options.value) return
   clearPreview()
   pending.value = 'query'
   try {
-    const result = await queryPreview(groupIds.value, planTypes.value, order.value)
+    const result = await queryPreview(options.value.version, groupIds.value, planTypes.value, order.value)
     preview.value = result
     selected.value = result.rows.filter(row => row.suggestedWeight !== null && row.suggestedWeight !== row.currentWeight).map(row => row.id)
     if (result.rows.length === 0) notice.value = '所选分组中没有匹配所选套餐的账号'

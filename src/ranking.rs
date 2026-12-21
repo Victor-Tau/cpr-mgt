@@ -29,11 +29,11 @@ impl WeightPolicy {
         initial_weight: Option<u16>,
     ) -> Result<Self, &'static str> {
         if min_weight == 0 || max_weight > 100 || min_weight > max_weight {
-            return Err("请在插件设置中将权重配置为 1 到 100 的整数，且最低权重不能高于最高权重");
+            return Err("请在编排设置中将权重配置为 1 到 100 的整数，且最低权重不能高于最高权重");
         }
         let initial_weight = initial_weight.unwrap_or(min_weight);
         if ranking_after_days > 0 && !(min_weight..=max_weight).contains(&initial_weight) {
-            return Err("请在插件设置中将未满排序天数时的权重设在最低和最高权重之间");
+            return Err("请在编排设置中将未满排序天数时的权重设在最低和最高权重之间");
         }
         Ok(Self {
             min_weight,

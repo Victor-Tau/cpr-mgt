@@ -9,13 +9,12 @@ use gateway_plugin_sdk::{
     client::{HostClient, HttpBody, HttpFrame, HttpRequest},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::json;
 
 const PAGE_SIZE: &str = "100";
 const GROUP_CONCURRENCY: usize = 4;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const ACCOUNT_PATH: &str = "/api/admin/accounts";
-const PLUGIN_INSTANCES: &str = "/api/admin/plugins/instances";
 
 #[derive(Debug)]
 pub(crate) struct GatewayError(pub(crate) String);
@@ -108,53 +107,6 @@ pub(crate) struct Subscription {
     pub(crate) starts_at_display: Option<String>,
     pub(crate) expires_at: DateTime<Utc>,
     pub(crate) expires_at_display: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct PluginInstance {
-    pub(crate) id: String,
-    pub(crate) artifact_sha256: String,
-    pub(crate) configuration: Value,
-    pub(crate) enabled: bool,
-    name: String,
-    bindings: Vec<Value>,
-    revision: u64,
-}
-
-pub(crate) async fn plugin_instance(
-    host: &HostClient,
-    instance_id: &str,
-) -> Result<Option<PluginInstance>, GatewayError> {
-    let instances: Vec<PluginInstance> = admin(host, PLUGIN_INSTANCES, &[], None).await?;
-    Ok(instances
-        .into_iter()
-        .find(|instance| instance.id == instance_id))
-}
-
-pub(crate) async fn save_plugin_configuration(
-    host: &HostClient,
-    instance: PluginInstance,
-    configuration: Value,
-) -> Result<(), GatewayError> {
-    let _: Value = admin(
-        host,
-        "/api/admin/plugins/instances/update",
-        &[],
-        Some(json!({
-            "id": instance.id,
-            "instance": {
-                "artifactSha256": instance.artifact_sha256,
-                "name": instance.name,
-                "enabled": instance.enabled,
-                "bindings": instance.bindings,
-                "expectedRevision": instance.revision,
-                "configuration": configuration,
-            },
-        })),
-    )
-    .await?;
-    Ok(())
 }
 
 async fn admin<T: DeserializeOwned>(
@@ -274,6 +226,32 @@ pub(crate) async fn groups(host: &HostClient) -> Result<Vec<Group>, GatewayError
         &[("enabled", "true")],
     )
     .await
+}
+
+/// 仅从宿主已有的 OpenAI 账号资料汇总套餐，不逐个请求上游订阅
+pub(crate) async fn plans(host: &HostClient) -> Result<BTreeMap<String, String>, GatewayError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct AccountPlan {
+        plan_type: Option<String>,
+        plan_type_display: String,
+        capabilities: Capabilities,
+    }
+
+    let accounts: Vec<AccountPlan> = pages(host, ACCOUNT_PATH, &[("provider", "openai")]).await?;
+    let mut plans = BTreeMap::new();
+    for account in accounts {
+        if account.capabilities.subscription
+            && let Some(plan) = account.plan_type
+            && !plan.trim().is_empty()
+            && !plan.eq_ignore_ascii_case("unknown")
+        {
+            plans
+                .entry(plan.to_ascii_lowercase())
+                .or_insert(account.plan_type_display);
+        }
+    }
+    Ok(plans)
 }
 
 pub(crate) async fn accounts(

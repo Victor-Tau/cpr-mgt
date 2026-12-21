@@ -15,10 +15,8 @@ use gateway_plugin_sdk::{
 pub fn plugin(handshake: &Handshake) -> Result<ComposedPlugin, Box<dyn std::error::Error>> {
     let manifest = Manifest::from_author_slice(include_bytes!("../plugin.json"))?;
     let registration = management::registration(&manifest);
-    let weights = std::sync::Arc::new(weights::App::new(
-        serde_json::from_value(handshake.configuration.clone())?,
-        handshake.artifact_sha256.clone(),
-    ));
+    let defaults = serde_json::from_value(handshake.configuration.clone())?;
+    let weights = std::sync::Arc::new(weights::App::new(defaults));
     Ok(PluginBuilder::from_manifest(manifest)?
         .middleware(policy::attempt)?
         .management(registration, move |call| {

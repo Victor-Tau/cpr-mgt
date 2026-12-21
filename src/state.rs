@@ -1,4 +1,4 @@
-//! 通过宿主私有状态读写同一版本的账号规则
+//! 通过宿主私有状态分别读写账号规则和编排设置
 
 use crate::policy::Rule;
 use gateway_plugin_sdk::{
@@ -13,11 +13,22 @@ use std::collections::BTreeMap;
 
 pub type Rules = BTreeMap<String, Rule>;
 
-const NAMESPACE: &str = "tiers";
-const KEY: &str = "accounts";
+const TIERS: Record = Record {
+    namespace: "tiers",
+    key: "accounts",
+};
+pub(crate) const WEIGHTS: Record = Record {
+    namespace: "weights",
+    key: "settings",
+};
+
+pub(crate) struct Record {
+    namespace: &'static str,
+    key: &'static str,
+}
 
 fn invalid(_: serde_json::Error) -> PluginFault {
-    PluginFault::new(ErrorCode::Fault, "Invalid account policy state.")
+    PluginFault::new(ErrorCode::Fault, "Invalid plugin state.")
 }
 
 async fn callback<T: DeserializeOwned>(
@@ -33,40 +44,61 @@ async fn callback<T: DeserializeOwned>(
     serde_json::from_value(reply.result).map_err(invalid)
 }
 
-pub async fn load(host: &HostClient) -> Result<(Option<u64>, Rules), PluginFault> {
-    let result: StateGetResult = callback(
-        host,
-        STATE_GET,
-        StateGetRequest {
-            namespace: NAMESPACE.into(),
-            key: KEY.into(),
-        },
-    )
-    .await?;
-    match result.record {
-        None => Ok((None, Rules::new())),
-        Some(record) => Ok((
-            Some(record.version),
-            serde_json::from_value(record.value).map_err(invalid)?,
-        )),
+impl Record {
+    pub(crate) async fn load<T: DeserializeOwned>(
+        &self,
+        host: &HostClient,
+    ) -> Result<Option<(u64, T)>, PluginFault> {
+        let result: StateGetResult = callback(
+            host,
+            STATE_GET,
+            StateGetRequest {
+                namespace: self.namespace.into(),
+                key: self.key.into(),
+            },
+        )
+        .await?;
+        match result.record {
+            None => Ok(None),
+            Some(record) => Ok(Some((
+                record.version,
+                serde_json::from_value(record.value).map_err(invalid)?,
+            ))),
+        }
     }
+
+    pub(crate) async fn save(
+        &self,
+        host: &HostClient,
+        expected_version: Option<u64>,
+        value: &impl Serialize,
+    ) -> Result<u64, PluginFault> {
+        let result: StatePutResult = callback(
+            host,
+            STATE_PUT,
+            StatePutRequest {
+                namespace: self.namespace.into(),
+                key: self.key.into(),
+                value: serde_json::to_value(value).map_err(invalid)?,
+                expected_version,
+            },
+        )
+        .await?;
+        Ok(result.version)
+    }
+}
+
+pub async fn load(host: &HostClient) -> Result<(Option<u64>, Rules), PluginFault> {
+    Ok(match TIERS.load(host).await? {
+        Some((version, rules)) => (Some(version), rules),
+        None => (None, Rules::new()),
+    })
 }
 
 pub async fn save(
     host: &HostClient,
-    expected_version: Option<u64>,
+    version: Option<u64>,
     rules: &Rules,
 ) -> Result<u64, PluginFault> {
-    let result: StatePutResult = callback(
-        host,
-        STATE_PUT,
-        StatePutRequest {
-            namespace: NAMESPACE.into(),
-            key: KEY.into(),
-            value: serde_json::to_value(rules).map_err(invalid)?,
-            expected_version,
-        },
-    )
-    .await?;
-    Ok(result.version)
+    TIERS.save(host, version, rules).await
 }
