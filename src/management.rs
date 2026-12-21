@@ -38,7 +38,7 @@ pub fn registration(manifest: &Manifest) -> ManagementRegistration {
             .collect(),
         pages: vec![ManagementPage {
             id: "accounts".into(),
-            title: "账号快速模式".into(),
+            title: manifest.display_name.clone(),
             description: Some("为 OpenAI Responses 账号设置服务档位，按实际选中的账号生效".into()),
             entry: "web/index.html".into(),
             icon: None,

@@ -10,7 +10,24 @@ const stylesheet = ui.exports['./styles.css']['codex-proxy-source']
 
 export default defineConfig({
   base: './',
-  plugins: [vue(), tailwindcss()],
+  plugins: [
+    vue(),
+    tailwindcss(),
+    {
+      name: 'plugin-classic-script',
+      apply: 'build',
+      // 宿主只接收经典脚本，保留 Vite 生成的资源路径并在页面解析后挂载
+      transformIndexHtml: {
+        order: 'post',
+        handler(html) {
+          const page = html.replace('type="module" crossorigin', 'defer')
+          if (!page.includes('<script defer src="./app.js">') || /<script\b[^>]*\btype=["']?module\b/i.test(page))
+            throw new Error('插件管理页必须使用单个延迟加载的经典脚本 app.js')
+          return page
+        },
+      },
+    },
+  ],
   resolve: {
     alias: { '@codex-proxy/ui/styles.css': fileURLToPath(new URL(stylesheet, uiRoot)) },
     conditions: ['codex-proxy-source', 'module', 'browser', 'development|production'],
@@ -18,8 +35,9 @@ export default defineConfig({
   optimizeDeps: { exclude: ['@codex-proxy/ui'] },
   build: {
     modulePreload: false,
+    cssCodeSplit: false,
     rolldownOptions: {
-      output: { entryFileNames: 'app.js', assetFileNames: 'app[extname]', codeSplitting: false },
+      output: { format: 'iife', entryFileNames: 'app.js', assetFileNames: 'app[extname]', codeSplitting: false },
     },
   },
 })

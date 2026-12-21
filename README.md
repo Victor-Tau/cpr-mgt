@@ -1,17 +1,19 @@
-# cpr-mgt
+# 账号配置（cpr-mgt）
 
 [Codex Proxy RS](https://github.com/zyycn/codex-proxy-rs) 的独立插件，支持为每个 OpenAI Responses 上游账号设置 Fast、Ultrafast 或禁用加速。默认继承宿主策略，无需调整账号分组或 Client Key。
 
-![账号快速模式管理页，示例数据](docs/light.png)
+![账号配置管理页，示例数据](docs/light.png)
 
 [深色模式](docs/dark.png) · [移动端](docs/mobile.png)
 
 ## 安装与使用
 
-首版安装包适用于 **Linux x86_64（glibc 2.34 及以上）**。插件清单声明的宿主版本范围为 `>=3.68.0-rc.4, <3.69.0`。
+当前安装包适用于 **Linux x86_64（glibc 2.34 及以上）**。插件清单声明的宿主版本范围为 `>=3.68.0-rc.4, <3.69.0`。
 
-1. 在插件管理页选择 GitHub 来源，填写 `Victor-Tau/cpr-mgt`，标签填写 `v0.1.0`。私有仓库需要配置有访问权限的下载认证。也可从 [Releases](https://github.com/Victor-Tau/cpr-mgt/releases) 下载与网关运行平台匹配的 `.tar.gz` 和 `.sha256`，校验后上传安装包。插件与宿主以相同系统身份运行，请核对来源后再接受完整信任。
-2. 确认 `local.cpr-mgt` 已启用，打开插件的「账号快速模式」页。在功能绑定中可将 Provider 限定为 `openai`。要覆盖所有 Client Key，请让 Key 和分组范围保持为空。
+**从 v0.1.0 升级**　安装 v0.1.1 后，在已有插件的版本列表中确认切换，即可修复管理页的 ES Module 报错。插件 ID 和规则存储格式保持不变，无需卸载。
+
+1. 在插件管理页选择 GitHub 来源，填写 `Victor-Tau/cpr-mgt`，标签填写 `v0.1.1`。也可从 [Releases](https://github.com/Victor-Tau/cpr-mgt/releases) 下载与网关运行平台匹配的 `.tar.gz` 和 `.sha256`，校验后上传安装包。插件与宿主以相同系统身份运行，请核对来源后再接受完整信任。
+2. 确认 `local.cpr-mgt` 已启用，打开插件的「账号配置」页。在功能绑定中可将 Provider 限定为 `openai`。要覆盖所有 Client Key，请让 Key 和分组范围保持为空。
 3. 搜索名称、邮箱或本地账号 ID，选择模式。展开右侧的模型范围后可以填写实际的上游模型 ID，每行一个，区分大小写。留空时应用到该账号的全部模型。
 4. 点击「保存更改」一次提交所有页面中待保存的设置。顶部统计和筛选按已保存的规则计算。其他管理员先保存时，本次提交会被拒绝，重新加载前请保留需要的改动。
 
