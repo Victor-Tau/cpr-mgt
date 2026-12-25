@@ -3,11 +3,11 @@
   "publisher": "local",
   "name": "cpr-mgt",
   "displayName": "账号配置",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "批量设置 OpenAI 账号服务档位、额度桶和自动使用重置卡，查询重置卡并编排订阅权重",
   "license": "LicenseRef-MITNC-1.0",
   "engines": {
-    "codex-proxy-rs": ">=3.68.0-rc.4, <=3.70"
+    "codex-proxy-rs": ">=3.70.0-rc.2, <=3.70.0"
   },
   "main": "bin/cpr-mgt",
   "runtime": "trustedProcess",

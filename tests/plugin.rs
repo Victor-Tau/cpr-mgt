@@ -21,6 +21,7 @@ struct Host {
     records: Value,
     tier_reads: usize,
     forwarded: Option<Vec<u8>>,
+    automation_enabled: bool,
 }
 
 impl Host {
@@ -62,6 +63,7 @@ impl Host {
             records: json!({}),
             tier_reads: 0,
             forwarded: None,
+            automation_enabled: true,
         }
     }
 
@@ -141,8 +143,25 @@ impl Host {
                             json!({})
                         }
                         DISPATCH_METHOD => {
-                            assert_eq!(params["method"], "GET");
-                            let data = admin_data(params["uri"].as_str().unwrap());
+                            let uri = params["uri"].as_str().unwrap();
+                            let data = match (params["method"].as_str().unwrap(), uri) {
+                                (
+                                    "GET",
+                                    "/api/admin/accounts/reset-credits/automation?accountId=a",
+                                ) => {
+                                    assert!(frame.payload.is_empty());
+                                    self.automation_status()
+                                }
+                                ("POST", "/api/admin/accounts/reset-credits/automation") => {
+                                    let body: Value =
+                                        serde_json::from_slice(&frame.payload).unwrap();
+                                    assert_eq!(body, json!({"accountId": "a", "enabled": false}));
+                                    self.automation_enabled = false;
+                                    self.automation_status()
+                                }
+                                ("GET", uri) => admin_data(uri),
+                                _ => panic!("unexpected admin request {params}"),
+                            };
                             bodies.insert(
                                 id.to_string(),
                                 serde_json::to_vec(&json!({"code":200,"data":data})).unwrap(),
@@ -201,6 +220,18 @@ impl Host {
                 other => panic!("{other:?}"),
             }
         }
+    }
+
+    fn automation_status(&self) -> Value {
+        json!({
+            "enabled": self.automation_enabled,
+            "leadMinutes": 10,
+            "alsoOnExpiry": true,
+            "weeklyTriggerRemainingPercent": 0,
+            "nextDiscoveryAtDisplay": null,
+            "nextConsumeAtDisplay": null,
+            "lastResult": null
+        })
     }
 
     async fn manage(&mut self, path: &str, body: Option<Value>) -> (u64, Value) {
@@ -459,12 +490,34 @@ async fn weight_settings_use_all_host_choices_and_persist_independently() {
     restarted.send(Message::Shutdown, vec![]).await;
 }
 
+#[tokio::test]
+async fn automation_reads_the_host_trigger_and_only_updates_the_account_switch() {
+    let mut host = Host::start().await;
+    let path = "reset-credit-automation";
+    let query = json!({"accountIds": ["a"], "action": {"type": "automation"}});
+    let mut status =
+        json!({"enabled": true, "alsoOnExpiry": true, "weeklyTriggerRemainingPercent": 0});
+    assert_eq!(
+        host.manage(path, Some(query.clone())).await,
+        (200, json!([{"accountId": "a", "data": status}]))
+    );
+    let mut update = query.clone();
+    update["action"]["enabled"] = json!(false);
+    status["enabled"] = json!(false);
+    let expected = (200, json!([{"accountId": "a", "data": status}]));
+    assert_eq!(host.manage(path, Some(update)).await, expected);
+    assert_eq!(host.manage(path, Some(query)).await, expected);
+    host.send(Message::Shutdown, vec![]).await;
+}
+
 #[test]
 fn manifest_matches_target_rc_and_stable_releases() {
     let manifest = Manifest::from_author_slice(include_bytes!("../plugin.json")).unwrap();
     let range = manifest.engines.codex_proxy_rs;
-    for version in ["3.68.0-rc.4", "3.68.0", "3.69.0", "3.70.1"] {
+    for version in ["3.70.0-rc.2", "3.70.0"] {
         assert!(range.matches(&version.parse().unwrap()), "{version}");
     }
-    assert!(!range.matches(&"3.71.0".parse().unwrap()));
+    for version in ["3.68.0-rc.4", "3.69.0", "3.70.0-rc.1", "3.70.1", "3.71.0"] {
+        assert!(!range.matches(&version.parse().unwrap()), "{version}");
+    }
 }

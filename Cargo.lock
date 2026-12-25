@@ -71,7 +71,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "cpr-mgt"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "form_urlencoded",
@@ -125,7 +125,7 @@ dependencies = [
 [[package]]
 name = "gateway-plugin-sdk"
 version = "0.1.0"
-source = "git+https://github.com/zyycn/codex-proxy-rs.git?rev=bba94881d03dd4c0559a30f7bcbe3b5e1573175e#bba94881d03dd4c0559a30f7bcbe3b5e1573175e"
+source = "git+https://github.com/zyycn/codex-proxy-rs.git?rev=00339036a06b4cd1962f5ec916296bd1584c5a8d#00339036a06b4cd1962f5ec916296bd1584c5a8d"
 dependencies = [
  "base64",
  "semver",

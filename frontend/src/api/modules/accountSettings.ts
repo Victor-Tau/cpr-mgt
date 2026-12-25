@@ -27,6 +27,12 @@ export interface ResetCredits {
   credits: { title: string | null, expiresAtDisplay: string | null }[]
 }
 
+export interface ResetCreditAutomation {
+  enabled: boolean
+  alsoOnExpiry: boolean
+  weeklyTriggerRemainingPercent: number | null
+}
+
 export type BatchResult<T> = { accountId: string } & ({ data: T } | { error: string })
 
 async function batch<T>(
@@ -56,7 +62,7 @@ export const queryResetCredits = (ids: string[], receive: (results: BatchResult<
 export const resetCreditAutomation = (
   ids: string[],
   enabled: boolean | undefined,
-  receive: (results: BatchResult<{ enabled: boolean }>[]) => void,
+  receive: (results: BatchResult<ResetCreditAutomation>[]) => void,
 ) => batch('reset-credit-automation', ids, { type: 'automation', enabled }, receive)
 
 export const saveQuotaSettings = (

@@ -167,8 +167,11 @@ struct Credits {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Automation {
     enabled: bool,
+    also_on_expiry: bool,
+    weekly_trigger_remaining_percent: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -212,9 +215,13 @@ impl Action {
         match self {
             Self::Quota { changes } => save_quota(host, id, changes).await,
             Self::Automation { enabled } => {
-                let body = enabled.map(|enabled| json!({ "accountId": id, "enabled": enabled }));
-                let result: Automation =
-                    admin(host, AUTOMATION_PATH, &[("accountId", id)], body).await?;
+                let result: Automation = match enabled {
+                    Some(enabled) => {
+                        let body = json!({ "accountId": id, "enabled": enabled });
+                        admin(host, AUTOMATION_PATH, &[], Some(body)).await?
+                    }
+                    None => admin(host, AUTOMATION_PATH, &[("accountId", id)], None).await?,
+                };
                 Ok(json!(result))
             }
             Self::Credits => {

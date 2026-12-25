@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { BatchResult, BucketSettings } from '../../api/modules/accountSettings'
+import type { BatchResult, BucketSettings, ResetCreditAutomation } from '../../api/modules/accountSettings'
 import type { Row } from './useAccounts'
 import { ZButton } from '@codex-proxy/ui/button'
 import { ZDialog } from '@codex-proxy/ui/dialog'
@@ -15,7 +15,7 @@ const targets = shallowRef<Row[]>([])
 const tab = ref('quota')
 const busy = ref(false)
 const automation = ref('keep')
-const states = shallowRef(new Map<string, BatchResult<{ enabled: boolean }>>())
+const states = shallowRef(new Map<string, BatchResult<ResetCreditAutomation>>())
 const feedback = ref('')
 const failures = ref<{ accountId: string, error: string }[]>([])
 const keep = { value: 'keep', label: '不修改' }
@@ -83,7 +83,7 @@ function bucketValue(key: string, field: 'limitPercent' | 'warmup') {
   return values.size === 1 ? [...values][0] : '各账号设置不同'
 }
 
-function storeAutomation(items: BatchResult<{ enabled: boolean }>[]) {
+function storeAutomation(items: BatchResult<ResetCreditAutomation>[]) {
   states.value = new Map([...states.value, ...items.map(item => [item.accountId, item] as const)])
 }
 
@@ -176,7 +176,10 @@ function automationLabel(id: string) {
   const result = states.value.get(id)
   if (!result) return '查询中'
   if ('error' in result) return result.error
-  return result.data.enabled ? '已启用' : '已关闭'
+  const { enabled, alsoOnExpiry, weeklyTriggerRemainingPercent } = result.data
+  if (!enabled) return '已关闭'
+  if (alsoOnExpiry) return '已启用（混合触发）'
+  return weeklyTriggerRemainingPercent === null ? '已启用（临期触发）' : '已启用（周额度触发）'
 }
 
 defineExpose({ edit })
