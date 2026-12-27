@@ -43,10 +43,8 @@ pub async fn attempt(
         if let Some(rule) = rules.get(id)
             && (rule.models.is_empty()
                 || head.model.as_ref().is_some_and(|m| rule.models.contains(m)))
-            && rewrite(&mut call.request.body, rule.mode)?
         {
-            let body = std::mem::take(&mut call.request.body);
-            call.request.replace_body(body);
+            rewrite(&mut call.request.body, rule.mode)?;
         }
     }
     call.next.run(call.request).await
@@ -85,7 +83,7 @@ impl<'de> Visitor<'de> for TierVisitor {
     }
 }
 
-fn rewrite(body: &mut Vec<u8>, mode: Mode) -> Result<bool, PluginFault> {
+fn rewrite(body: &mut Arc<Vec<u8>>, mode: Mode) -> Result<bool, PluginFault> {
     let mut deserializer = serde_json::Deserializer::from_slice(body);
     let invalid = |_| PluginFault::new(ErrorCode::InvalidInput, "Invalid Responses request body.");
     let (empty, value) = deserializer.deserialize_map(TierVisitor).map_err(invalid)?;
@@ -117,6 +115,7 @@ fn rewrite(body: &mut Vec<u8>, mode: Mode) -> Result<bool, PluginFault> {
         let comma = if empty { "" } else { "," };
         (end..end, format!("{comma}\"service_tier\":\"{tier}\""))
     };
+    let body = Arc::make_mut(body);
     body.reserve_exact(replacement.len().saturating_sub(range.len()));
     body.splice(range, replacement.bytes());
     Ok(true)
@@ -131,23 +130,35 @@ mod tests {
         let input = r#" { "service_tier":"fast", "nested":{"service_tier":"fast"}, "service_\u0074ier":" FAST " } "#;
         let mut body = input.as_bytes().to_vec();
         body.reserve(32);
+        let mut body = Arc::new(body);
         let ptr = body.as_ptr();
         assert!(rewrite(&mut body, Mode::Disabled).unwrap());
         assert_eq!(body.as_ptr(), ptr);
-        assert_eq!(body, input.replace(" FAST ", "default").as_bytes());
+        assert_eq!(body.as_slice(), input.replace(" FAST ", "default").as_bytes());
         assert!(!rewrite(&mut body, Mode::Disabled).unwrap());
     }
 
     #[test]
+    fn shares_unchanged_body_and_preserves_original_on_write() {
+        let original = Arc::new(br#"{"service_tier":"priority"}"#.to_vec());
+        let mut body = original.clone();
+        assert!(!rewrite(&mut body, Mode::Fast).unwrap());
+        assert!(Arc::ptr_eq(&body, &original));
+        assert!(rewrite(&mut body, Mode::Ultrafast).unwrap());
+        assert_eq!(original.as_slice(), br#"{"service_tier":"priority"}"#);
+        assert_eq!(body.as_slice(), br#"{"service_tier":"ultrafast"}"#);
+    }
+
+    #[test]
     fn validates_the_whole_object_before_editing() {
-        let mut body = b"{}  ".to_vec();
+        let mut body = Arc::new(b"{}  ".to_vec());
         assert!(rewrite(&mut body, Mode::Fast).unwrap());
-        assert_eq!(body, br#"{"service_tier":"priority"}  "#);
+        assert_eq!(body.as_slice(), br#"{"service_tier":"priority"}  "#);
         assert!(!rewrite(&mut body, Mode::Fast).unwrap());
         for bad in ["[]", "{} {}", r#"{"service_tier":"fast","x":}"#] {
-            let mut body = bad.as_bytes().to_vec();
+            let mut body = Arc::new(bad.as_bytes().to_vec());
             assert!(rewrite(&mut body, Mode::Fast).is_err());
-            assert_eq!(body, bad.as_bytes());
+            assert_eq!(body.as_slice(), bad.as_bytes());
         }
     }
 }

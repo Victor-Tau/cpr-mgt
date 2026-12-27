@@ -55,7 +55,10 @@ impl Host {
             .unwrap();
         assert!(matches!(
             read_frame(&mut pipe).await.unwrap().message,
-            Message::Ready { .. }
+            Message::Ready {
+                protocol_version: 9,
+                ..
+            }
         ));
         Self {
             pipe,
@@ -527,7 +530,7 @@ async fn automation_reads_the_host_trigger_and_only_updates_the_account_switch()
 }
 
 #[test]
-fn manifest_matches_target_rc_and_stable_releases() {
+fn manifest_matches_cpr_3_70_0() {
     let manifest = Manifest::from_author_slice(include_bytes!("../plugin.json")).unwrap();
     for (capability, declaration) in &manifest.contributes {
         assert!(
@@ -537,15 +540,16 @@ fn manifest_matches_target_rc_and_stable_releases() {
         );
     }
     assert_eq!(manifest.contributes[&Capability::Middleware].version, 7);
+    assert_eq!(manifest.contributes[&Capability::Management].version, 2);
     let range = manifest.engines.codex_proxy_rs;
-    for version in ["3.70.0-rc.3", "3.70.0"] {
-        assert!(range.matches(&version.parse().unwrap()), "{version}");
-    }
+    assert!(range.matches(&"3.70.0".parse().unwrap()));
     for version in [
         "3.68.0-rc.4",
         "3.69.0",
         "3.70.0-rc.1",
         "3.70.0-rc.2",
+        "3.70.0-rc.3",
+        "3.70.0-rc.4",
         "3.70.1",
         "3.71.0",
     ] {
