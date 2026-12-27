@@ -9,7 +9,7 @@
 - 从 v0.1.x 升级时，在版本列表中确认切换即可。插件 ID 保持 `local.cpr-mgt`，原有服务档位规则沿用同一私有状态格式。
 - 从 v0.2.0 切换时，插件沿用原实例的编排设置。以后在「订阅权重编排 → 编排设置」中修改，变更单独存入插件私有状态。**保存变更后，CPR 3.68.0-rc.4 会阻止直接回退到缺少 `weights` 状态声明的旧版。**
 - 权重编排功能已从 [cpr-diaoyong](https://github.com/Victor-Tau/cpr-diaoyong/tree/e8153c7d2e73a55ebafea78952aa71e81eb7f23a) 合入。旧插件的独立设置不会自动迁移。首次使用请核对编排设置，尤其是排除名单。已写入宿主的账号权重无需迁移。
-- 从 v0.3.1 起，目标宿主版本为 v3.70.0-rc.2 和 v3.70.0 正式版。清单使用 `>=3.70.0-rc.2, <=3.70.0`，也会匹配 v3.70.0 的后续预发布版。宿主需要支持进程协议 7、middleware v6 和 management v2。详见 [CPR 插件指南](https://github.com/zyycn/codex-proxy-rs/blob/00339036a06b4cd1962f5ec916296bd1584c5a8d/docs/plugins.md)。
+- 从 v0.3.2 起，目标宿主版本为 v3.70.0-rc.3 和 v3.70.0 正式版。清单使用 `>=3.70.0-rc.3, <=3.70.0`，也会匹配 v3.70.0 的后续预发布版。宿主需要支持进程协议 7、middleware v7 和 management v2。仍使用 v3.70.0-rc.2 的用户请保留插件 v0.3.1。详见 [CPR 插件指南](https://github.com/zyycn/codex-proxy-rs/blob/b55c84cc09514687134e5ab42fb395e0614f6346/docs/plugins.md)。
 
 ## 账号列表
 

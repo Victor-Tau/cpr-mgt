@@ -1,7 +1,7 @@
 //! 用真实 SDK 会话验证管理写入、请求分流、正文保留与换号行为
 
 use gateway_plugin_sdk::{
-    CallContext, Frame, Handshake, Manifest, Message, PROTOCOL_VERSION, Stage,
+    CallContext, Capability, Frame, Handshake, Manifest, Message, PROTOCOL_VERSION, Stage,
     call::{
         data::ACCOUNTS_LIST,
         host::{STATE_GET, STATE_PUT},
@@ -262,6 +262,17 @@ impl Host {
     }
 
     async fn attempt(&mut self, account: &str, model: &str, body: &str) -> String {
+        self.attempt_with_relation(account, model, body, "unknown")
+            .await
+    }
+
+    async fn attempt_with_relation(
+        &mut self,
+        account: &str,
+        model: &str,
+        body: &str,
+        relation: &str,
+    ) -> String {
         self.invoke(
             Stage::Attempt,
             "middleware.handle",
@@ -269,6 +280,7 @@ impl Host {
                 "settings_sources":{},"request_id":"req","client_key_id":"k","account_group_ids":[],
                 "mount":"attempt","attempt_index":self.id,"operation":"generate",
                 "protocol":"openai","provider":"openai","model":model,"account_id":account,
+                "account_relation":relation,
                 "endpoint":"/v1/responses","transport":"http_sse"
             }),
             body.as_bytes().to_vec(),
@@ -319,9 +331,13 @@ async fn account_switch_uses_saved_rules_and_preserves_unmatched_requests() {
         host.attempt("a", "m", body).await,
         body.replace("null", "\"priority\"")
     );
-    assert_eq!(host.attempt("a", "other", body).await, "");
     assert_eq!(
-        host.attempt("b", "m", r#"{"model":"m"}"#).await,
+        host.attempt_with_relation("a", "other", body, "same").await,
+        ""
+    );
+    assert_eq!(
+        host.attempt_with_relation("b", "m", r#"{"model":"m"}"#, "different")
+            .await,
         r#"{"model":"m","service_tier":"ultrafast"}"#
     );
     assert_eq!(
@@ -513,11 +529,26 @@ async fn automation_reads_the_host_trigger_and_only_updates_the_account_switch()
 #[test]
 fn manifest_matches_target_rc_and_stable_releases() {
     let manifest = Manifest::from_author_slice(include_bytes!("../plugin.json")).unwrap();
+    for (capability, declaration) in &manifest.contributes {
+        assert!(
+            capability
+                .contract_versions()
+                .contains(&declaration.version)
+        );
+    }
+    assert_eq!(manifest.contributes[&Capability::Middleware].version, 7);
     let range = manifest.engines.codex_proxy_rs;
-    for version in ["3.70.0-rc.2", "3.70.0"] {
+    for version in ["3.70.0-rc.3", "3.70.0"] {
         assert!(range.matches(&version.parse().unwrap()), "{version}");
     }
-    for version in ["3.68.0-rc.4", "3.69.0", "3.70.0-rc.1", "3.70.1", "3.71.0"] {
+    for version in [
+        "3.68.0-rc.4",
+        "3.69.0",
+        "3.70.0-rc.1",
+        "3.70.0-rc.2",
+        "3.70.1",
+        "3.71.0",
+    ] {
         assert!(!range.matches(&version.parse().unwrap()), "{version}");
     }
 }
