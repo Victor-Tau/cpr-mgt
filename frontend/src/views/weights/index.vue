@@ -121,7 +121,7 @@ onMounted(load)
       <ZButton :icon="Settings2" :disabled="!!pending" @click="settingsDialog?.open()">编排设置</ZButton>
     </div>
     <p v-if="options" class="muted">
-      建议权重 {{ options.weightPolicy.minWeight }}–{{ options.weightPolicy.maxWeight }} · 已到期使用最低权重
+      建议权重 {{ options.weightPolicy.minWeight }}–{{ options.weightPolicy.maxWeight }} · 到期时间优先取宽限截止时间，否则取本期结束时间 · 已到期使用最低权重
       <template v-if="options.weightPolicy.rankingAfterDays">
         · 订阅未满 {{ options.weightPolicy.rankingAfterDays }} 天时使用 {{ options.weightPolicy.initialWeight }}
       </template>

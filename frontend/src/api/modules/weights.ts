@@ -40,6 +40,10 @@ export interface Row {
   suggestedWeight: number | null
   startsAt: string | null
   expiresAt: string | null
+  isActive: boolean | null
+  isDelinquent: boolean | null
+  delinquentSince: string | null
+  graceEndsAt: string | null
   status: Status
 }
 

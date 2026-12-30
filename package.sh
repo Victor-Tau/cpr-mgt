@@ -16,7 +16,7 @@ cargo +1.99.1 build --release --locked --target-dir target
 if [[ -z "${CPR_PLUGIN_CLI:-}" ]]; then
   cargo +1.99.1 install --locked --root target/tools \
     --git https://github.com/zyycn/codex-proxy-rs.git \
-    --rev e110812fe1b6726459ce709ec11e7cb4f59c9643 codex-proxy-plugin-cli
+    --rev 7b3103f7984bd0e7aae051355b483eeca9fc0248 codex-proxy-plugin-cli
   CPR_PLUGIN_CLI=target/tools/bin/cpr-plugin
 fi
 

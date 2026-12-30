@@ -414,9 +414,10 @@ fn admin_data(uri: &str) -> Value {
     let (path, query) = uri.split_once('?').unwrap();
     let query =
         form_urlencoded::parse(query.as_bytes()).collect::<std::collections::BTreeMap<_, _>>();
-    if path == "/api/admin/accounts/personal-info" {
+    if path == "/api/admin/accounts/subscription" {
         assert_eq!(query["accountId"], "acct_b");
-        return json!({"subscription":{"expiresAt":"2020-01-01T00:00:00Z","expiresAtDisplay":"2020-01-01"}});
+        return json!({"expiresAt":"2020-01-01T00:00:00Z","expiresAtDisplay":"2020-01-01",
+            "isActive":false,"isDelinquent":true,"delinquentSinceDisplay":"2019-12-30","graceEndsAt":"2020-01-03T00:00:00Z","graceEndsAtDisplay":"2020-01-03"});
     }
     let page = &*query["page"];
     let items = match path {
@@ -489,7 +490,13 @@ async fn weight_settings_use_all_host_choices_and_persist_independently() {
     let (status, preview) = host.manage("preview", Some(query)).await;
     assert_eq!(status, 200);
     assert_eq!(preview["rows"][0]["suggestedWeight"], 4);
+    assert_eq!(preview["rows"][0]["expiresAt"], "2020-01-03");
+    assert_eq!(preview["rows"][0]["isActive"], false);
+    assert_eq!(preview["rows"][0]["isDelinquent"], true);
+    assert_eq!(preview["rows"][0]["delinquentSince"], "2019-12-30");
+    assert_eq!(preview["rows"][0]["graceEndsAt"], "2020-01-03");
     assert_eq!(preview["rows"][1]["status"], "excluded");
+    assert!(preview["rows"][1]["isDelinquent"].is_null());
     assert!(preview["previewId"].is_string());
     update["version"] = options["version"].clone();
     update["settings"]["groupIds"] = json!([]);
@@ -530,7 +537,7 @@ async fn automation_reads_the_host_trigger_and_only_updates_the_account_switch()
 }
 
 #[test]
-fn manifest_matches_cpr_3_70_0() {
+fn manifest_matches_cpr_3_70_1_from_rc4() {
     let manifest = Manifest::from_author_slice(include_bytes!("../plugin.json")).unwrap();
     for (capability, declaration) in &manifest.contributes {
         assert!(
@@ -542,7 +549,9 @@ fn manifest_matches_cpr_3_70_0() {
     assert_eq!(manifest.contributes[&Capability::Middleware].version, 7);
     assert_eq!(manifest.contributes[&Capability::Management].version, 2);
     let range = manifest.engines.codex_proxy_rs;
-    assert!(range.matches(&"3.70.0".parse().unwrap()));
+    for version in ["3.70.1-rc.4", "3.70.1-rc.5", "3.70.1"] {
+        assert!(range.matches(&version.parse().unwrap()), "{version}");
+    }
     for version in [
         "3.68.0-rc.4",
         "3.69.0",
@@ -550,7 +559,9 @@ fn manifest_matches_cpr_3_70_0() {
         "3.70.0-rc.2",
         "3.70.0-rc.3",
         "3.70.0-rc.4",
-        "3.70.1",
+        "3.70.0",
+        "3.70.1-rc.3",
+        "3.70.2",
         "3.71.0",
     ] {
         assert!(!range.matches(&version.parse().unwrap()), "{version}");

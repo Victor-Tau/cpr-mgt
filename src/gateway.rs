@@ -105,8 +105,13 @@ impl AccountSelection {
 pub(crate) struct Subscription {
     pub(crate) starts_at: Option<DateTime<Utc>>,
     pub(crate) starts_at_display: Option<String>,
-    pub(crate) expires_at: DateTime<Utc>,
-    pub(crate) expires_at_display: String,
+    pub(crate) expires_at: Option<DateTime<Utc>>,
+    pub(crate) expires_at_display: Option<String>,
+    pub(crate) is_active: Option<bool>,
+    pub(crate) is_delinquent: Option<bool>,
+    pub(crate) delinquent_since_display: Option<String>,
+    pub(crate) grace_ends_at: Option<DateTime<Utc>>,
+    pub(crate) grace_ends_at_display: Option<String>,
 }
 
 pub(crate) async fn admin<T: DeserializeOwned>(
@@ -287,18 +292,13 @@ pub(crate) async fn subscription(
     host: &HostClient,
     id: &str,
 ) -> Result<Option<Subscription>, GatewayError> {
-    #[derive(Deserialize)]
-    struct PersonalInfo {
-        subscription: Option<Subscription>,
-    }
-    let info: PersonalInfo = admin(
+    admin(
         host,
-        "/api/admin/accounts/personal-info",
+        "/api/admin/accounts/subscription",
         &[("accountId", id)],
         None,
     )
-    .await?;
-    Ok(info.subscription)
+    .await
 }
 
 pub(crate) async fn update_weight(

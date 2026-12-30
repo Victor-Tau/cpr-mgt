@@ -44,7 +44,7 @@ impl WeightPolicy {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Status {
     Active,
@@ -66,20 +66,21 @@ pub(crate) struct Row<'a> {
     pub(crate) suggested_weight: Option<u16>,
     pub(crate) starts_at: Option<&'a str>,
     pub(crate) expires_at: Option<&'a str>,
+    pub(crate) is_active: Option<bool>,
+    pub(crate) is_delinquent: Option<bool>,
+    pub(crate) delinquent_since: Option<&'a str>,
+    pub(crate) grace_ends_at: Option<&'a str>,
     pub(crate) status: Status,
     #[serde(skip)]
     pub(crate) valid_until: Option<DateTime<Utc>>,
 }
 
-type RankKey = (DateTime<Utc>, Option<DateTime<Utc>>);
+type RankKey = (DateTime<Utc>, DateTime<Utc>);
 
-fn rank_key(period: &Subscription, order: Order) -> Option<RankKey> {
+fn rank_key(start: Option<DateTime<Utc>>, end: DateTime<Utc>, order: Order) -> Option<RankKey> {
     match order {
-        Order::StartsAt => Some((period.starts_at?, Some(period.expires_at))),
-        Order::ExpiresAt => Some((
-            period.expires_at,
-            period.starts_at.or(Some(period.expires_at)),
-        )),
+        Order::StartsAt => Some((start?, end)),
+        Order::ExpiresAt => Some((end, start.unwrap_or(end))),
     }
 }
 
@@ -93,29 +94,30 @@ pub(crate) fn rank<'a>(
     let mut rows: Vec<_> = results
         .iter()
         .map(|(account, period)| {
-            let (status, key, valid_until) = match period {
+            let (status, key, valid_until) = match period
+                .as_ref()
+                .map(|p| (p.starts_at, p.grace_ends_at.or(p.expires_at)))
+            {
                 Err(status) => (*status, None, None),
-                Ok(period)
-                    if period
-                        .starts_at
-                        .is_some_and(|start| start >= period.expires_at || start > now) =>
+                Ok((_, None)) => (Status::Unknown, None, None),
+                Ok((start, Some(end)))
+                    if start.is_some_and(|start| start >= end || start > now) =>
                 {
                     (Status::Unknown, None, None)
                 }
-                Ok(period) if period.expires_at <= now => (Status::Expired, None, None),
-                Ok(period) => {
-                    let initial_start = period
-                        .starts_at
-                        .filter(|start| now.signed_duration_since(*start) < delay);
+                Ok((_, Some(end))) if end <= now => (Status::Expired, None, None),
+                Ok((start, Some(end))) => {
+                    let initial_start =
+                        start.filter(|start| now.signed_duration_since(*start) < delay);
                     if let Some(start) = initial_start {
                         let next_change = start
                             .checked_add_signed(delay)
-                            .map_or(period.expires_at, |end| end.min(period.expires_at));
+                            .map_or(end, |boundary| boundary.min(end));
                         (Status::Initial, None, Some(next_change))
-                    } else if !delay.is_zero() && period.starts_at.is_none() {
+                    } else if !delay.is_zero() && start.is_none() {
                         (Status::Unknown, None, None)
-                    } else if let Some(key) = rank_key(period, order) {
-                        (Status::Active, Some(key), Some(period.expires_at))
+                    } else if let Some(key) = rank_key(start, end, order) {
+                        (Status::Active, Some(key), Some(end))
                     } else {
                         (Status::Unknown, None, None)
                     }
@@ -137,7 +139,18 @@ pub(crate) fn rank<'a>(
                     _ => None,
                 },
                 starts_at: period.and_then(|value| value.starts_at_display.as_deref()),
-                expires_at: period.map(|value| value.expires_at_display.as_str()),
+                expires_at: period.and_then(|value| {
+                    if value.grace_ends_at.is_some() {
+                        value.grace_ends_at_display.as_deref()
+                    } else {
+                        value.expires_at_display.as_deref()
+                    }
+                }),
+                is_active: period.and_then(|value| value.is_active),
+                is_delinquent: period.and_then(|value| value.is_delinquent),
+                delinquent_since: period
+                    .and_then(|value| value.delinquent_since_display.as_deref()),
+                grace_ends_at: period.and_then(|value| value.grace_ends_at_display.as_deref()),
                 status,
                 valid_until,
             };
@@ -187,8 +200,13 @@ mod tests {
         Ok(Subscription {
             starts_at: start.map(date),
             starts_at_display: None,
-            expires_at: date(end),
-            expires_at_display: String::new(),
+            expires_at: Some(date(end)),
+            expires_at_display: None,
+            is_active: None,
+            is_delinquent: None,
+            delinquent_since_display: None,
+            grace_ends_at: None,
+            grace_ends_at_display: None,
         })
     }
 
@@ -225,6 +243,43 @@ mod tests {
                 ("tied", Some(99))
             ]
         );
+    }
+
+    #[test]
+    fn grace_deadline_controls_order_expiry_and_preview_validity() {
+        let grace = account("grace");
+        let regular = account("regular");
+        let mut subscription = period(Some(1), 8).unwrap();
+        subscription.grace_ends_at = Some(date(15));
+        subscription.grace_ends_at_display = Some("15".into());
+        let records = [(&grace, Ok(subscription)), (&regular, period(Some(1), 12))];
+        let policy = WeightPolicy::new(1, 100, 0, None).unwrap();
+        for order in [Order::StartsAt, Order::ExpiresAt] {
+            let rows = rank(&records, order, date(10), policy);
+            assert_eq!(rows[1].id, "grace");
+            assert_eq!(rows[1].suggested_weight, Some(99));
+            assert_eq!(rows[1].valid_until, Some(date(15)));
+            assert_eq!(rows[1].expires_at, Some("15"));
+            assert_eq!(rows[1].is_delinquent, None);
+            let expired = rank(&records[..1], order, date(15), policy);
+            assert_eq!(expired[0].suggested_weight, Some(1));
+        }
+    }
+
+    #[test]
+    fn payment_status_survives_missing_period_end() {
+        let account = account("partial");
+        let mut subscription = period(None, 8).unwrap();
+        subscription.expires_at = None;
+        subscription.is_delinquent = Some(true);
+        let policy = WeightPolicy::new(1, 100, 0, None).unwrap();
+        let mut records = [(&account, Ok(subscription))];
+        let rows = rank(&records, Order::ExpiresAt, date(10), policy);
+        assert_eq!(rows[0].suggested_weight, None);
+        assert_eq!(rows[0].is_delinquent, Some(true));
+        records[0].1.as_mut().unwrap().grace_ends_at = Some(date(15));
+        let rows = rank(&records, Order::ExpiresAt, date(10), policy);
+        assert_eq!(rows[0].suggested_weight, Some(100));
     }
 
     #[test]
